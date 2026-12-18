@@ -48,7 +48,13 @@ fi
 
 ok=0
 failed=()
+skipped=0
 for id in $ids; do
+  if [[ ! "$id" =~ ^[0-9a-fA-F]{64}$ ]]; then
+    echo "warning: skipping invalid agreement ID '$id' (expected 64 hex characters)" >&2
+    skipped=$((skipped + 1))
+    continue
+  fi
   echo "==> Extending TTL for agreement $id"
   if "$TRELLIS_BIN" extend-ttl \
       --agreement-id "$id" \
@@ -60,7 +66,7 @@ for id in $ids; do
   fi
 done
 
-echo "==> Extended $ok agreement(s); ${#failed[@]} failed"
+echo "==> Extended $ok agreement(s); ${#failed[@]} failed; $skipped skipped"
 if (( ${#failed[@]} > 0 )); then
   printf '    failed: %s\n' "${failed[@]}" >&2
   exit 1
