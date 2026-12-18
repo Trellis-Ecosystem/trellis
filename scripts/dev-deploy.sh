@@ -34,10 +34,20 @@ if ! stellar contract info interface --contract-id "$TOKEN_ID" --network local >
   stellar contract asset deploy --asset native --source deployer --network local >/dev/null 2>&1
 fi
 
-cargo rustc --manifest-path contracts/trellis_core/Cargo.toml \
-  --crate-type=cdylib --target=wasm32-unknown-unknown --release >/dev/null
+# Build with the same command CI and releases use (#816) so local WASM matches
+# the published artifact. `stellar contract build` emits
+# target/wasm32v1-none/release/trellis_core.wasm; fall back to the
+# wasm32-unknown-unknown path if the CLI produced that instead.
+stellar contract build --manifest-path contracts/trellis_core/Cargo.toml >/dev/null
+WASM=target/wasm32v1-none/release/trellis_core.wasm
+if [ ! -f "$WASM" ]; then
+  WASM=target/wasm32-unknown-unknown/release/trellis_core.wasm
+fi
+if command -v stellar >/dev/null 2>&1; then
+  stellar contract optimize --wasm "$WASM" >/dev/null 2>&1 || true
+fi
 CONTRACT_ID=$(stellar contract deploy \
-  --wasm target/wasm32-unknown-unknown/release/trellis_core.wasm \
+  --wasm "$WASM" \
   --source deployer --network local | tail -1)
 
 cat > "$OUT" <<ENV

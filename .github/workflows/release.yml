@@ -167,7 +167,7 @@ jobs:
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: stable
-          targets: wasm32-unknown-unknown
+          targets: wasm32v1-none
 
       - name: Cache cargo registry and build artifacts
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
@@ -180,22 +180,21 @@ jobs:
           cargo check --locked --workspace
           echo "::endgroup::"
 
-      - name: Build trellis_core WASM
-        # `cargo rustc` targeting wasm32-unknown-unknown, not `stellar contract
-        # build` (wasm32v1-none) — see DEPLOYMENT.md for why.
+      - name: Install Stellar CLI
         run: |
-          cargo rustc \
-            --frozen \
-            --manifest-path=contracts/trellis_core/Cargo.toml \
-            --crate-type=cdylib \
-            --target=wasm32-unknown-unknown \
-            --release
+          curl -fsSL -o stellar-cli.tar.gz https://github.com/stellar/stellar-cli/releases/download/v27.1.0/stellar-cli-27.1.0-x86_64-unknown-linux-gnu.tar.gz
+          tar -xzf stellar-cli.tar.gz && sudo mv stellar /usr/local/bin/stellar
+
+      - name: Build trellis_core WASM
+        # Same command as scripts/dev-deploy.sh (#816) so local and released
+        # WASM come from one build path.
+        run: stellar contract build --manifest-path contracts/trellis_core/Cargo.toml
 
       - name: Upload WASM artifact
         uses: actions/upload-artifact@v7
         with:
           name: trellis_core-wasm
-          path: target/wasm32-unknown-unknown/release/trellis_core.wasm
+          path: target/wasm32v1-none/release/trellis_core.wasm
 
   build-cli:
     name: Build CLI (${{ matrix.target }})
