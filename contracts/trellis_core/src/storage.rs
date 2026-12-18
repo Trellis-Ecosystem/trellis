@@ -196,18 +196,117 @@ pub fn write_milestone(
     Ok(())
 }
 
-/// Read one milestone of agreement `id`.
+/// Read one milestone of agreement `id`, renewing its TTL.
 ///
-/// Returns [`TrellisError::MilestoneNotFound`] if the entry is absent.
+/// Returns [`TrellisError::InvalidMilestone`] if the entry is absent.
 pub fn read_milestone(
     env: &Env,
     id: &BytesN<32>,
     milestone_id: u32,
 ) -> Result<Milestone, TrellisError> {
+    let key = DataKey::Milestone(id.clone(), milestone_id);
+    let milestone: Milestone = env
+        .storage()
+        .persistent()
+        .get(&key)
+        .ok_or(TrellisError::InvalidMilestone)?;
+    bump_ttl(env, &key);
+    Ok(milestone)
+}
+
+/// Whether an agreement header exists for `id`.
+pub fn has_agreement(env: &Env, id: &BytesN<32>) -> bool {
+    env.storage().persistent().has(&DataKey::Agreement(id.clone()))
+}
+
+/// Read the header of agreement `id`, renewing its TTL.
+///
+/// Returns [`TrellisError::AgreementNotFound`] if the entry is absent.
+pub fn read_header(env: &Env, id: &BytesN<32>) -> Result<AgreementHeader, TrellisError> {
+    let key = DataKey::Agreement(id.clone());
+    let header: AgreementHeader = env
+        .storage()
+        .persistent()
+        .get(&key)
+        .ok_or(TrellisError::AgreementNotFound)?;
+    bump_ttl(env, &key);
+    Ok(header)
+}
+
+/// Persist an agreement header for `id` and renew its TTL.
+pub fn write_header(env: &Env, id: &BytesN<32>, header: &AgreementHeader) {
+    let key = DataKey::Agreement(id.clone());
+    env.storage().persistent().set(&key, header);
+    bump_ttl(env, &key);
+}
+
+/// Reassemble the full [`Agreement`] for `id` from its header plus one entry
+/// per milestone, renewing the TTL of every entry read.
+///
+/// Returns [`TrellisError::AgreementNotFound`] if the header is absent.
+pub fn read_agreement(env: &Env, id: &BytesN<32>) -> Result<Agreement, TrellisError> {
+    let header = read_header(env, id)?;
+
+    let mut milestones = Vec::new(env);
+    for milestone_id in 0..header.milestone_count {
+        milestones.push_back(read_milestone(env, id, milestone_id)?);
+    }
+
+    Ok(Agreement {
+        agreement_id: header.agreement_id,
+        payer: header.payer,
+        payee: header.payee,
+        token: header.token,
+        milestones,
+        dispute_resolver: header.dispute_resolver,
+        total_amount: header.total_amount,
+        released_amounts: header.released_amounts,
+    })
+}
+
+/// Read the contract admin address, if one has been configured.
+pub fn read_admin(env: &Env) -> Option<Address> {
+    env.storage().persistent().get(&DataKey::Admin)
+}
+
+/// Renew the TTL of every ledger entry backing agreement `id`.
+///
+/// Returns [`TrellisError::AgreementNotFound`] if the header is absent.
+pub fn extend_agreement_ttl(env: &Env, id: &BytesN<32>) -> Result<(), TrellisError> {
+    let header = read_header(env, id)?;
+    bump_agreement_ttls(env, id, header.milestone_count);
+    Ok(())
+}
+
+/// Append `id` to the agreement index of `party` (payer or payee), renewing
+/// the index entry's TTL.
+///
+/// The ID is appended at most once per party: a duplicate append is a no-op,
+/// so an agreement ID appears exactly once in `get_agreements_for` for its
+/// payer and once for its payee.
+pub fn append_agreement_for(env: &Env, party: &Address, id: &BytesN<32>) {
+    let key = DataKey::PayerAgreements(party.clone());
+    let mut ids: Vec<BytesN<32>> = env
+        .storage()
+        .persistent()
+        .get(&key)
+        .unwrap_or_else(|| Vec::new(env));
+
+    if ids.contains(id) {
+        return;
+    }
+
+    ids.push_back(id.clone());
+    env.storage().persistent().set(&key, &ids);
+    bump_ttl(env, &key);
+}
+
+/// Read the agreement IDs in which `party` is the payer.
+pub fn read_agreements_for(env: &Env, party: &Address) -> Vec<BytesN<32>> {
     env.storage()
         .persistent()
-        .get(&DataKey::Milestone(id.clone(), milestone_id))
-        .ok_or(TrellisError::MilestoneNotFound)
+        .get(&DataKey::PayerAgreements(party.clone()))
+        .unwrap_or_else(|| Vec::new(env))
 }
 
 /// Persist the deadline for one milestone of agreement `id` and renew its TTL.
