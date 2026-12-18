@@ -1,8 +1,8 @@
 name: Release
 
 # Pushing a `v*` tag (e.g. `v0.2.0`, `v0.2.0-test`) cuts a draft GitHub Release:
-# changelog from conventional commits, plus the compiled contract WASM and CLI
-# binaries attached as artifacts. The committed CHANGELOG.md is regenerated and
+# changelog from conventional commits, plus the compiled contract WASM, CLI
+# binaries and a CycloneDX SBOM attached as artifacts. The committed CHANGELOG.md is regenerated and
 # pushed back to the default branch so release history stays browsable without
 # cutting a release. Version bumps to Cargo.toml happen before the tag is
 # pushed (that's what's being released), not inside this workflow.
@@ -245,13 +245,47 @@ jobs:
           name: trellis-cli-${{ matrix.target }}
           path: dist/*
 
+  sbom:
+    name: Generate CycloneDX SBOM
+    needs: verify-version
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+
+      - name: Cache cargo registry and build artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+
+      - name: Install cargo-cyclonedx
+        run: cargo install cargo-cyclonedx --locked
+
+      - name: Generate CycloneDX SBOM for the CLI
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cargo cyclonedx \
+            --manifest-path=cli/trellis_cli/Cargo.toml \
+            --format json \
+            --output-file dist/trellis-cli-sbom.cdx.json
+
+      - name: Upload SBOM artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: trellis-cli-sbom
+          path: dist/trellis-cli-sbom.cdx.json
+
   release:
     name: Create GitHub Release
     # `dry_run` defaults to true for manual runs, so a rehearsal stops after the
     # builds and version check. Tag pushes are unaffected: `inputs.dry_run` is
     # empty there, so the first clause is true.
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.dry_run == false }}
-    needs: [changelog, verify, build-contract, build-cli]
+    needs: [changelog, verify, build-contract, build-cli, sbom]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -295,3 +329,4 @@ jobs:
             artifacts/trellis-cli-x86_64-unknown-linux-gnu/*
             artifacts/trellis-cli-x86_64-apple-darwin/*
             artifacts/trellis-cli-x86_64-pc-windows-msvc/*
+            artifacts/trellis-cli-sbom/*
