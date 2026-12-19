@@ -50,9 +50,9 @@ jobs:
             build-mode: none
 
           # Rust covers the Soroban contract and the CLI binary.
-          # CodeQL's Rust support uses 'autobuild' to invoke `cargo build`.
+          # CodeQL's Rust support does not support 'autobuild'; use 'none'.
           - language: rust
-            build-mode: autobuild
+            build-mode: none
 
     steps:
       - name: Check out repository
@@ -99,13 +99,6 @@ jobs:
           # Use the 'security-extended' query suite which includes all
           # security queries plus higher-severity quality queries.
           queries: security-extended
-
-      - name: Build (rust — manual build for wasm32 target awareness)
-        if: matrix.language == 'rust' && matrix.build-mode == 'autobuild'
-        run: |
-          cargo build --workspace
-          # Also build the contract for wasm32 so CodeQL sees the full dep
-          # graph, but we do not need a separate step — autobuild handles it.
 
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@v3

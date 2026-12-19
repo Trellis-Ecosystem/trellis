@@ -40,8 +40,9 @@ jobs:
         run: cargo install --locked cargo-audit
 
       - name: Run cargo audit
-        # Same ignore list as contract-ci.yml's supply-chain job.
-        run: cargo audit --config .cargo/audit.toml
+        # cargo audit reads .cargo/audit.toml automatically; there is no
+        # --config flag. Same ignore list as contract-ci.yml's supply-chain job.
+        run: cargo audit
 
       - name: Report findings
         if: failure()

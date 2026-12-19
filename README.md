@@ -473,7 +473,7 @@ Trellis is a monorepo with three layers:
 
 ### Contract Entrypoints
 
-The contract exposes 18 public entrypoints. CI (`scripts/check-readme-entrypoints.sh`) fails if a `pub fn` in `contracts/trellis_core/src/lib.rs` is missing from this table.
+The contract exposes 22 public entrypoints. CI (`scripts/check-readme-entrypoints.sh`) fails if a `pub fn` in `contracts/trellis_core/src/lib.rs` is missing from this table.
 
 | Function | Caller | Effect |
 |---|---|---|
@@ -496,6 +496,9 @@ The contract exposes 18 public entrypoints. CI (`scripts/check-readme-entrypoint
 | `set_milestone_deadline` | Payer | Sets an optional deadline (ledger timestamp) on a still-`Pending` milestone |
 | `get_milestone_deadline` | Anyone | Returns a milestone's deadline, if one is set (read-only) |
 | `expire_milestone` | Anyone | After the deadline, closes a stalled milestone: a never-funded `Pending` one becomes `Cancelled`, a `Funded` one becomes `Refunded` with the locked funds returned to the payer |
+| `get_remaining_amount` | Anyone | Returns the still-escrowed remainder of a milestone — its amount minus any `release_partial` payments already made (read-only) |
+| `get_agreements_for` | Anyone | Returns all agreement IDs the given address is a party to, as payer or payee (read-only) |
+| `upgrade` | Admin | Admin-gated: upgrades the contract WASM to a new hash |
 
 <details>
 <summary>📣 <strong>Events</strong></summary>
