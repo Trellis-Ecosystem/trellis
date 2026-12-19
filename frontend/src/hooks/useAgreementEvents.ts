@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { xdr } from '@stellar/stellar-sdk'
 import { CONTRACT_ID, RPC_URL, getIndexerUrl } from '../lib/config'
+import { hexToBytes } from '../lib/format'
 import { fetchIndexedEvents, openIndexerStream } from '../lib/indexer'
 import { getRecentStartLedger, isRetentionWindowError, RETENTION_WINDOW_MESSAGE } from '../lib/eventWindow'
 import type { RawEventResponse } from '../lib/soroban'
@@ -48,17 +49,6 @@ export const EVENT_TYPE_MAP: Record<string, string> = {
 const BASE_POLL_INTERVAL_MS = 10_000 // Base poll interval: 10 seconds
 const MAX_POLL_INTERVAL_MS = 60_000  // Cap backoff at 60 seconds
 const FETCH_TIMEOUT_MS = 30_000     // Per-request timeout: 30 seconds
-
-const EVENT_TYPE_MAP: Record<string, string> = {
-  trlls_crte: 'agreement_created',
-  trlls_lckd: 'funds_locked',
-  trlls_sbmt: 'work_submitted',
-  trlls_rlsd: 'funds_released',
-  trlls_dspt: 'dispute_raised',
-  trlls_rslv: 'milestone_resolved',
-  trlls_cncl: 'milestone_cancelled',
-  trlls_ttle: 'ttl_extended',
-}
 
 /**
  * Fetch and parse contract events for a specific agreement.
@@ -311,11 +301,11 @@ function parseEventType(event: RawEventResponse): string {
       const firstTopic = xdr.ScVal.fromXDR(topics[0], 'base64')
       if (firstTopic.switch().name === 'scvSymbol') {
         const symbol = firstTopic.sym().toString()
-        return EVENT_TYPE_MAP[symbol] ?? symbol
+        return EVENT_TYPE_MAP[symbol] ?? 'unknown'
       }
     }
   } catch {
     // Fallback to unknown
   }
-  return parsed
+  return 'unknown'
 }

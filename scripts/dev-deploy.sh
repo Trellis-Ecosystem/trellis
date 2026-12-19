@@ -15,15 +15,16 @@ for _ in $(seq 1 60); do
 done
 
 stellar keys generate deployer --network local --fund >/dev/null 2>&1 || stellar keys fund deployer --network local >/dev/null
+ADMIN_ADDRESS="${ADMIN_ADDRESS:-$(stellar keys address deployer)}"
 cargo rustc --manifest-path contracts/trellis_core/Cargo.toml \
   --crate-type=cdylib --target=wasm32-unknown-unknown --release >/dev/null
 CONTRACT_ID=$(stellar contract deploy \
   --wasm target/wasm32-unknown-unknown/release/trellis_core.wasm \
-  --source deployer --network local | tail -1)
+  --source deployer --network local -- --admin "$ADMIN_ADDRESS" | tail -1)
 
 cat > "$OUT" <<ENV
 VITE_CONTRACT_ID=$CONTRACT_ID
 VITE_RPC_URL=${PUBLIC_RPC_URL:-http://localhost:8000/soroban/rpc}
 VITE_NETWORK_PASSPHRASE=$PASSPHRASE
 ENV
-echo "Deployed trellis_core: $CONTRACT_ID"
+echo "Deployed trellis_core: $CONTRACT_ID (admin: $ADMIN_ADDRESS)"

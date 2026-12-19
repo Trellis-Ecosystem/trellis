@@ -110,6 +110,8 @@ cargo rustc \
 
 WASM_PATH="target/wasm32-unknown-unknown/release/trellis_core.wasm"
 
+ADMIN_ADDRESS=$(stellar keys address "$DEPLOYER_KEY")
+
 echo "==> Deploying contract to testnet"
 # stderr is captured (and replayed) so the deploy transaction hash can be
 # linked from DEPLOYMENT.md.
@@ -118,7 +120,8 @@ trap 'rm -f "$DEPLOY_LOG"' EXIT
 if ! CONTRACT_ID=$(stellar contract deploy \
   --wasm "$WASM_PATH" \
   --source "$DEPLOYER_KEY" \
-  --network testnet 2>"$DEPLOY_LOG"); then
+  --network testnet \
+  -- --admin "$ADMIN_ADDRESS" 2>"$DEPLOY_LOG"); then
   cat "$DEPLOY_LOG" >&2
   exit 1
 fi

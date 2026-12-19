@@ -85,31 +85,43 @@ changelog: ## regenerate CHANGELOG.md from git history (git-cliff)
 # ── Deploy ─────────────────────────────────────────────────────────────────
 
 DEPLOYER_IDENTITY ?= trellis-deployer
+# Admin address stored in the contract constructor (defaults to the deployer identity).
+ADMIN_ADDRESS ?= $(shell stellar keys address $(DEPLOYER_IDENTITY) 2>/dev/null)
 
-deploy: ## deploy contract to testnet (see DEPLOYMENT.md)
+deploy: ## deploy contract to testnet (override ADMIN_ADDRESS=...; see DEPLOYMENT.md)
 	@echo "=== Deploying Trellis to Stellar Testnet ==="
 	@echo "Ensure you have:"
 	@echo "  1. A funded testnet identity: stellar keys fund <name> --network testnet"
 	@echo "  2. The contract WASM built: make build-contract"
 	@echo ""
+	@test -n "$(ADMIN_ADDRESS)" || { echo "ADMIN_ADDRESS is empty. Set ADMIN_ADDRESS=<address> or create the $(DEPLOYER_IDENTITY) identity."; exit 1; }
+	@echo "Admin:       $(ADMIN_ADDRESS)"
 	@echo "Running: stellar contract deploy ..."
 	stellar contract deploy \
 		--wasm target/wasm32-unknown-unknown/release/trellis_core.wasm \
 		--source $(DEPLOYER_IDENTITY) \
-		--network testnet
+		--network testnet \
+		-- \
+		--admin $(ADMIN_ADDRESS)
 
 MAINNET_IDENTITY ?= trellis-mainnet-deployer
+# Admin address stored in the contract constructor (defaults to the deployer identity).
+MAINNET_ADMIN_ADDRESS ?= $(shell stellar keys address $(MAINNET_IDENTITY) 2>/dev/null)
 
-deploy-mainnet: ## deploy contract to MAINNET (real funds; see DEPLOYMENT.md#mainnet-deployment)
+deploy-mainnet: ## deploy contract to MAINNET (override MAINNET_ADMIN_ADDRESS=...; see DEPLOYMENT.md#mainnet-deployment)
 	@echo "=== Deploying Trellis to Stellar MAINNET (real funds, irreversible) ==="
 	@test -f target/wasm32-unknown-unknown/release/trellis_core.wasm || { echo "Build first: make build-contract"; exit 1; }
+	@test -n "$(MAINNET_ADMIN_ADDRESS)" || { echo "MAINNET_ADMIN_ADDRESS is empty. Set MAINNET_ADMIN_ADDRESS=<address> or create the $(MAINNET_IDENTITY) identity."; exit 1; }
 	@echo "WASM sha256: $$(sha256sum target/wasm32-unknown-unknown/release/trellis_core.wasm | cut -d' ' -f1)"
 	@echo "Identity:    $(MAINNET_IDENTITY)"
+	@echo "Admin:       $(MAINNET_ADMIN_ADDRESS)"
 	@read -p "Type 'mainnet' to confirm the reviewed WASM hash above: " ans && [ "$$ans" = "mainnet" ] || { echo "Aborted."; exit 1; }
 	stellar contract deploy \
 		--wasm target/wasm32-unknown-unknown/release/trellis_core.wasm \
 		--source $(MAINNET_IDENTITY) \
-		--network mainnet
+		--network mainnet \
+		-- \
+		--admin $(MAINNET_ADMIN_ADDRESS)
 
 dev-up: ## start local stack: Stellar node + contract + frontend (docker compose)
 	docker compose up

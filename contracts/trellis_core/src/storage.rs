@@ -56,10 +56,13 @@ pub enum DataKey {
     /// given address is the *payee*. Mirrors [`DataKey::PayerAgreements`],
     /// including its storage-growth characteristics.
     PayeeAgreements(Address),
-    /// Persistent storage key for the contract admin address, set once at
+    /// Instance storage key for the contract admin address, set once at
     /// deployment. Gates privileged entrypoints such as the WASM upgrade
     /// (#459). Absent until an admin is configured.
     Admin,
+    /// Instance storage key for an admin address proposed via the two-step
+    /// transfer flow (#883). Cleared once the proposed admin accepts.
+    PendingAdmin,
 }
 
 // ---------------------------------------------------------------------------
@@ -227,4 +230,41 @@ pub fn read_deadline(env: &Env, id: &BytesN<32>, milestone_id: u32) -> Option<u6
     env.storage()
         .persistent()
         .get(&DataKey::Deadline(id.clone(), milestone_id))
+}
+
+// ---------------------------------------------------------------------------
+// Admin storage helpers (#883)
+//
+// The admin and pending-admin addresses are contract-wide singletons, so they
+// live in instance storage rather than persistent storage. Instance entries
+// share the contract instance's TTL and are always loaded with the contract,
+// which is exactly what privileged entrypoints like `upgrade` need.
+// ---------------------------------------------------------------------------
+
+/// Persist the contract admin address in instance storage.
+pub fn write_admin(env: &Env, admin: &Address) {
+    env.storage().instance().set(&DataKey::Admin, admin);
+}
+
+/// Read the contract admin address from instance storage.
+///
+/// Returns `None` when no admin has been configured, so callers such as
+/// `upgrade` can map a missing admin to [`TrellisError::Unauthorized`].
+pub fn read_admin(env: &Env) -> Option<Address> {
+    env.storage().instance().get(&DataKey::Admin)
+}
+
+/// Persist a proposed admin address awaiting acceptance in instance storage.
+pub fn write_pending_admin(env: &Env, admin: &Address) {
+    env.storage().instance().set(&DataKey::PendingAdmin, admin);
+}
+
+/// Read the proposed admin address, if any.
+pub fn read_pending_admin(env: &Env) -> Option<Address> {
+    env.storage().instance().get(&DataKey::PendingAdmin)
+}
+
+/// Remove any proposed admin address from instance storage.
+pub fn clear_pending_admin(env: &Env) {
+    env.storage().instance().remove(&DataKey::PendingAdmin);
 }

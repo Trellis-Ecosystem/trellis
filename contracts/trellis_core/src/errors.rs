@@ -181,4 +181,13 @@ pub enum TrellisError {
     /// Appended as discriminant `20` per the stability rule above (`19` is the
     /// highest already assigned).
     ReasonUriTooLong = 20,
+
+    /// `rotate_resolver` was called with a `new_resolver` equal to the
+    /// agreement's current `dispute_resolver`.
+    ///
+    /// Rotating to the same address is a no-op that would otherwise emit a
+    /// misleading `trls_rrot` event suggesting the resolver changed.
+    ///
+    /// Appended as discriminant `21` per the stability rule above.
+    ResolverUnchanged = 21,
 }

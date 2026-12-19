@@ -494,11 +494,10 @@ The contract exposes 22 public entrypoints. CI (`scripts/check-readme-entrypoint
 | `get_milestone` | Anyone | Returns a single milestone's state, or none if the agreement or milestone does not exist (read-only) |
 | `extend_agreement_ttl` | Anyone (`caller` must sign) | Renews an agreement's ledger TTL to avoid archival; the signing `caller` is recorded in the event |
 | `set_milestone_deadline` | Payer | Sets an optional deadline (ledger timestamp) on a still-`Pending` milestone |
+| `clear_milestone_deadline` | Payer | Removes a milestone's stored deadline while the milestone is still `Pending` |
 | `get_milestone_deadline` | Anyone | Returns a milestone's deadline, if one is set (read-only) |
 | `expire_milestone` | Anyone | After the deadline, closes a stalled milestone: a never-funded `Pending` one becomes `Cancelled`, a `Funded` one becomes `Refunded` with the locked funds returned to the payer |
-| `get_remaining_amount` | Anyone | Returns the still-escrowed remainder of a milestone — its amount minus any `release_partial` payments already made (read-only) |
-| `get_agreements_for` | Anyone | Returns all agreement IDs the given address is a party to, as payer or payee (read-only) |
-| `upgrade` | Admin | Admin-gated: upgrades the contract WASM to a new hash |
+| `version` | Anyone | Returns the deployed contract's crate version string (read-only) |
 
 <details>
 <summary>📣 <strong>Events</strong></summary>
