@@ -323,6 +323,8 @@ fn bench_batch_lock_funds() {
 
 /// #611: a large batch makes the per-milestone savings visible — one
 /// milestone read each and a single summed token transfer for the batch.
+/// #890: each milestone is now loaded once and reused, so the cost should
+/// drop relative to the pre-refactor baseline.
 fn bench_batch_lock_funds_50() {
     let (env, payer, payee, dispute_resolver, token_address, client) = setup();
     let id = agreement_id(&env, 10);

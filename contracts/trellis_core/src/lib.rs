@@ -782,6 +782,12 @@ impl TrellisContract {
             return Err(TrellisError::ResolverCannotBeParty);
         }
 
+        // Rotating to the address that is already the resolver is a no-op that
+        // would otherwise emit a misleading `resolver_rotated` event.
+        if new_resolver == header.dispute_resolver {
+            return Err(TrellisError::ResolverUnchanged);
+        }
+
         let old_resolver = header.dispute_resolver.clone();
         header.dispute_resolver = new_resolver.clone();
         storage::write_header(&env, &agreement_id, &header);
@@ -1058,7 +1064,7 @@ impl TrellisContract {
         // #611: each milestone is read exactly once; its amount is summed here
         // and moved in a single transfer below instead of re-reading every
         // milestone and making one cross-contract call per milestone.
-        let mut total: i128 = 0;
+        let mut loaded: Vec<Milestone> = Vec::new(&env);
 
         for milestone_id in milestone_ids.iter() {
             let mut milestone = storage::read_milestone(&env, &agreement_id, milestone_id)?;
@@ -1069,11 +1075,9 @@ impl TrellisContract {
             ensure_deadline_not_passed(&env, &agreement_id, milestone_id)?;
 
             let amount = milestone.amount;
-            total = total
-                .checked_add(amount)
-                .ok_or(TrellisError::TotalAmountOverflow)?;
             milestone.status = EscrowStatus::Funded;
             storage::write_milestone(&env, &agreement_id, milestone_id, &milestone);
+            loaded.push_back(milestone);
 
             events::funds_locked(&env, agreement_id.clone(), milestone_id, amount);
             funded += 1;
@@ -1081,10 +1085,10 @@ impl TrellisContract {
 
         // One balance check around the whole batch: the delta must cover every
         // milestone just marked `Funded`. A batch may span milestones in
-        // different tokens, so each token's share is pulled separately.
+        // different tokens, so each token's share is pulled separately. The
+        // milestones loaded above are reused here instead of re-reading storage.
         let mut per_token: Map<Address, i128> = Map::new(&env);
-        for milestone_id in milestone_ids.iter() {
-            let milestone = storage::read_milestone(&env, &agreement_id, milestone_id)?;
+        for milestone in loaded.iter() {
             let token = resolve_token(&env, &agreement_id, &header, &milestone);
             let running = per_token.get(token.clone()).unwrap_or(0);
             per_token.set(token, running + milestone.amount);
@@ -1092,7 +1096,6 @@ impl TrellisContract {
         for (token, amount) in per_token.iter() {
             pull_funds(&env, &token, &header.payer, amount, amount)?;
         }
-        let _ = total;
 
         Ok(funded)
     }
@@ -1240,6 +1243,42 @@ impl TrellisContract {
         Ok(())
     }
 
+    /// Remove the deadline set on a milestone.
+    ///
+    /// Only the payer may clear a deadline, and only while the milestone is
+    /// `Pending` — the same gate as [`Self::set_milestone_deadline`]. Once a
+    /// deadline has been cleared, [`Self::get_milestone_deadline`] returns
+    /// `None` and [`Self::expire_milestone`] can no longer close the milestone.
+    ///
+    /// # Errors
+    /// - [`TrellisError::AgreementNotFound`] – unknown agreement ID.
+    /// - [`TrellisError::InvalidMilestone`] – `milestone_id` out of range.
+    /// - [`TrellisError::InvalidStateTransition`] – milestone not `Pending`.
+    /// - [`TrellisError::DeadlineNotReached`] – no deadline is currently set.
+    pub fn clear_milestone_deadline(
+        env: Env,
+        agreement_id: BytesN<32>,
+        milestone_id: u32,
+    ) -> Result<(), TrellisError> {
+        let header = storage::read_header(&env, &agreement_id)?;
+        header.payer.require_auth();
+
+        let milestone = storage::read_milestone(&env, &agreement_id, milestone_id)?;
+
+        if milestone.status != EscrowStatus::Pending {
+            return Err(TrellisError::InvalidStateTransition);
+        }
+
+        if storage::read_deadline(&env, &agreement_id, milestone_id).is_none() {
+            return Err(TrellisError::DeadlineNotReached);
+        }
+
+        storage::remove_deadline(&env, &agreement_id, milestone_id);
+        events::deadline_cleared(&env, agreement_id, milestone_id);
+
+        Ok(())
+    }
+
     /// Return the deadline set for a milestone, if any.
     ///
     /// Read-only view — no auth required, no state modified. Returns `None`
@@ -1343,6 +1382,15 @@ impl TrellisContract {
         emit_if_agreement_completed(&env, &agreement_id, &header);
 
         Ok(())
+    }
+
+    /// Return the deployed contract's version, taken from `Cargo.toml`.
+    ///
+    /// Read-only view — no auth required, no state modified. Lets clients
+    /// discover which version of the contract they are talking to.
+    pub fn version(env: Env) -> String {
+        let _ = env;
+        env!("CARGO_PKG_VERSION").into()
     }
 }
 
