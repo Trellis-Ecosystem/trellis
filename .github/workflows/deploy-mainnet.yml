@@ -8,6 +8,9 @@ on:
       ref:
         description: Reviewed release tag to deploy
         required: true
+      admin:
+        description: Admin address stored in the contract constructor
+        required: true
 
 permissions:
   contents: read
@@ -32,8 +35,10 @@ jobs:
       - name: Deploy to mainnet
         env:
           STELLAR_SECRET_KEY: ${{ secrets.MAINNET_DEPLOYER_SECRET }}
+          ADMIN_ADDRESS: ${{ inputs.admin }}
         run: |
           sha256sum target/wasm32-unknown-unknown/release/trellis_core.wasm
           stellar contract deploy \
             --wasm target/wasm32-unknown-unknown/release/trellis_core.wasm \
-            --source-account "$STELLAR_SECRET_KEY" --network mainnet
+            --source-account "$STELLAR_SECRET_KEY" --network mainnet \
+            -- --admin "$ADMIN_ADDRESS"

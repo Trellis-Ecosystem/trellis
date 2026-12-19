@@ -83,6 +83,60 @@ pub struct TrellisContract;
 
 #[contractimpl]
 impl TrellisContract {
+    /// Store the contract admin at deployment time.
+    ///
+    /// The admin is the only address allowed to call [`Self::upgrade`]. It is
+    /// written once here and can later be rotated through the two-step
+    /// [`Self::propose_admin`] / [`Self::accept_admin`] flow.
+    pub fn __constructor(env: Env, admin: Address) {
+        storage::write_admin(&env, &admin);
+    }
+
+    /// Return the stored contract admin, if one has been set.
+    pub fn get_admin(env: Env) -> Option<Address> {
+        storage::read_admin(&env)
+    }
+
+    /// Propose a new contract admin.
+    ///
+    /// Only the current admin may propose. The proposed address does not
+    /// become admin until it calls [`Self::accept_admin`].
+    ///
+    /// # Errors
+    /// - [`TrellisError::Unauthorized`] – `caller` is not the stored admin.
+    pub fn propose_admin(
+        env: Env,
+        caller: Address,
+        new_admin: Address,
+    ) -> Result<(), TrellisError> {
+        caller.require_auth();
+        let admin = storage::read_admin(&env).ok_or(TrellisError::Unauthorized)?;
+        if caller != admin {
+            return Err(TrellisError::Unauthorized);
+        }
+        storage::write_pending_admin(&env, &new_admin);
+        Ok(())
+    }
+
+    /// Accept a pending admin transfer.
+    ///
+    /// Only the address previously proposed via [`Self::propose_admin`] may
+    /// accept. On success it becomes the stored admin and the pending value is
+    /// cleared.
+    ///
+    /// # Errors
+    /// - [`TrellisError::Unauthorized`] – `caller` is not the pending admin.
+    pub fn accept_admin(env: Env, caller: Address) -> Result<(), TrellisError> {
+        caller.require_auth();
+        let pending = storage::read_pending_admin(&env).ok_or(TrellisError::Unauthorized)?;
+        if caller != pending {
+            return Err(TrellisError::Unauthorized);
+        }
+        storage::write_admin(&env, &caller);
+        storage::clear_pending_admin(&env);
+        Ok(())
+    }
+
     /// Create a new escrow agreement.
     ///
     /// The payer authorises this call.  Every milestone in `milestones` must
@@ -291,6 +345,11 @@ impl TrellisContract {
             return Err(TrellisError::InvalidStateTransition);
         }
 
+        // Reject submissions once the milestone's deadline has passed, using
+        // the same boundary as `expire_milestone` (`timestamp > deadline`) so
+        // there is no moment when both or neither are allowed.
+        ensure_deadline_not_passed(&env, &agreement_id, milestone_id)?;
+
         let proof_uri = proof_uri.filter(|s| !s.is_empty());
 
         // Reject oversized proofs before touching storage: the URI is written
@@ -474,6 +533,13 @@ impl TrellisContract {
         milestone_id: u32,
         reason_uri: Option<String>,
     ) -> Result<(), TrellisError> {
+        // Reject oversized reason URIs before touching any state.
+        if let Some(uri) = &reason_uri {
+            if uri.len() > MAX_PROOF_URI_LEN {
+                return Err(TrellisError::ReasonUriTooLong);
+            }
+        }
+
         // #401: header + single milestone only — O(1) reads and one write.
         let header = storage::read_header(&env, &agreement_id)?;
 
@@ -612,11 +678,7 @@ impl TrellisContract {
         // transition that settles the whole agreement — mirror
         // `approve_and_release` and emit `agreement_completed` after the
         // milestone-level event.
-        emit_if_agreement_completed(
-            &env,
-            &agreement_id,
-            &storage::read_header(&env, &agreement_id)?,
-        );
+        emit_if_agreement_completed(&env, &agreement_id, &header);
 
         Ok(())
     }
@@ -700,11 +762,7 @@ impl TrellisContract {
         );
         // See `resolve_dispute_split`: a ruling can settle the last
         // non-terminal milestone, so check for agreement completion.
-        emit_if_agreement_completed(
-            &env,
-            &agreement_id,
-            &storage::read_header(&env, &agreement_id)?,
-        );
+        emit_if_agreement_completed(&env, &agreement_id, &header);
 
         Ok(())
     }

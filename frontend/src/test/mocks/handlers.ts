@@ -1,7 +1,10 @@
 import { http, HttpResponse } from 'msw'
+import { nativeToScVal } from '@stellar/stellar-sdk'
 import { CONTRACT_ID, RPC_URL } from '../../lib/config'
-
-const RPC_URL = 'https://soroban-testnet.stellar.org'
+import {
+  AGREEMENT_CREATED_SYMBOL,
+  MILESTONE_LOCKED_SYMBOL,
+} from '../../lib/eventSymbols'
 
 function scvSymbol(symbol: string): string {
   return nativeToScVal(symbol, { type: 'symbol' }).toXDR('base64')

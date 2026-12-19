@@ -5,7 +5,7 @@ import { useContractStats } from './useContractStats'
 import {
   AGREEMENT_CREATED_SYMBOL,
   MILESTONE_LOCKED_SYMBOL,
-} from '../lib/contractEvents'
+} from '../lib/eventSymbols'
 
 function scvSymbol(symbol: string): string {
   return nativeToScVal(symbol, { type: 'symbol' }).toXDR('base64')
