@@ -181,4 +181,16 @@ pub enum TrellisError {
     /// Appended as discriminant `20` per the stability rule above (`19` is the
     /// highest already assigned).
     ReasonUriTooLong = 20,
+
+    /// `submit_work` was called after the milestone's deadline had passed.
+    ///
+    /// Once the deadline is reached the milestone is expirable by the payer
+    /// via `expire_milestone`; allowing a late submission would move the
+    /// milestone to `WorkSubmitted` and permanently block that refund path.
+    /// The comparison matches `expire_milestone` exactly, so there is no
+    /// timestamp at which both or neither action is permitted.
+    ///
+    /// Appended as discriminant `21` per the stability rule above (`20` is the
+    /// highest already assigned).
+    DeadlinePassed = 21,
 }
