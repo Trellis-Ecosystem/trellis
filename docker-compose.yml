@@ -5,7 +5,7 @@
 # CLI: `cargo run -p trellis_cli -- --network custom --rpc-url http://localhost:8000/soroban/rpc ...`
 services:
   stellar:
-    image: stellar/quickstart:latest
+    image: stellar/quickstart:v27.1.0
     command: ["--local", "--enable", "rpc"]
     ports:
       - "8000:8000"
