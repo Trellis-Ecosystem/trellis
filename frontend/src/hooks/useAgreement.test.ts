@@ -1,11 +1,18 @@
-import { renderHook, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { nativeToScVal, rpc } from '@stellar/stellar-sdk'
 import { useAgreement } from './useAgreement'
+
+const agreementId = 'a'.repeat(64)
 
 describe('useAgreement', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
   })
 
   it('initializes with loading state', () => {
@@ -18,12 +25,8 @@ describe('useAgreement', () => {
   it('provides refetch function', () => {
     const { result } = renderHook(() => useAgreement(null))
 
-afterEach(() => {
-  vi.restoreAllMocks()
-  vi.useRealTimers()
-})
-
-describe('useAgreement', () => {
+    expect(typeof result.current.refetch).toBe('function')
+  })
   it.each([null, 'invalid-id'])('skips the RPC call for %s', (id) => {
     const simulate = vi.spyOn(rpc.Server.prototype, 'simulateTransaction')
     const { result } = renderHook(() => useAgreement(id))

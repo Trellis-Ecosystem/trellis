@@ -3,6 +3,7 @@ import { xdr } from '@stellar/stellar-sdk'
 import { CONTRACT_ID, RPC_URL, getIndexerUrl } from '../lib/config'
 import { openIndexerStream } from '../lib/indexer'
 import { isRetentionWindowError, RETENTION_WINDOW_MESSAGE } from '../lib/eventWindow'
+import { AGREEMENT_CREATED_SYMBOL, MILESTONE_LOCKED_SYMBOL } from '../lib/eventSymbols'
 
 export interface ContractStats {
   agreements: number
@@ -200,8 +201,8 @@ export function useContractStats(): UseContractStatsResult {
     try {
       const startLedger = await fetchOldestLedger(signal)
       const [agreements, milestonesLocked] = await Promise.all([
-        fetchEventCount(CREATED_EVENT_SYMBOL, startLedger, signal),
-        fetchEventCount(LOCKED_EVENT_SYMBOL, startLedger, signal),
+        fetchEventCount(AGREEMENT_CREATED_SYMBOL, startLedger, signal),
+        fetchEventCount(MILESTONE_LOCKED_SYMBOL, startLedger, signal),
       ])
 
       if (signal.aborted || requestId !== requestIdRef.current) return
