@@ -1009,3 +1009,6 @@ MIT — see [LICENSE](./LICENSE) for the full text.
 
 <!-- handsoff-issue-909 -->
 - #909: Add `trellis list` to show all agreements for an address
+
+<!-- handsoff-issue-910 -->
+- #910: Add `trellis remaining` to show what is still held for a milestone
