@@ -1006,3 +1006,6 @@ MIT — see [LICENSE](./LICENSE) for the full text.
 
 <!-- handsoff-issue-908 -->
 - #908: Add `--reason-uri` to `trellis raise-dispute`
+
+<!-- handsoff-issue-909 -->
+- #909: Add `trellis list` to show all agreements for an address
