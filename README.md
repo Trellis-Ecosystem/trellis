@@ -1012,3 +1012,6 @@ MIT — see [LICENSE](./LICENSE) for the full text.
 
 <!-- handsoff-issue-910 -->
 - #910: Add `trellis remaining` to show what is still held for a milestone
+
+<!-- handsoff-issue-911 -->
+- #911: Support a different token per milestone in `trellis init`
