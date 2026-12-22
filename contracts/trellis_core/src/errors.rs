@@ -52,7 +52,8 @@ pub enum TrellisError {
     /// No agreement exists in ledger storage for the supplied ID.
     AgreementNotFound = 3,
 
-    /// A milestone is invalid — e.g. zero amount or out-of-range index.
+    /// A milestone is invalid — e.g. zero amount, out-of-range index, or a
+    /// milestone passed to `init` that already carries a `proof_uri`.
     InvalidMilestone = 4,
 
     /// The requested operation is illegal given the current `EscrowStatus`.
@@ -145,6 +146,10 @@ pub enum TrellisError {
     /// payer by the payee. Rejecting it up front keeps an agreement's storage
     /// footprint bounded by something the contract controls.
     ///
+    /// Only `submit_work` returns this variant. A milestone passed to `init`
+    /// that already carries a `proof_uri` is rejected with
+    /// [`TrellisError::InvalidMilestone`] regardless of the URI's length.
+    ///
     /// Appended as discriminant `17` per the stability rule above (`16` is the
     /// highest already assigned).
     ProofUriTooLong = 17,
@@ -157,20 +162,4 @@ pub enum TrellisError {
     /// token contract or drain funds belonging to other milestones sharing the
     /// same pooled balance.
     ///
-    /// Appended as discriminant `18` per the stability rule above (`17` is the
-    /// highest already assigned).
-    InvalidReleaseAmount = 18,
-
-    /// `init` was called with a milestone whose `token` address is not a
-    /// valid, live token contract.
-    ///
-    /// The agreement-level `token` is probed with `try_symbol` during `init`,
-    /// but each milestone may override it with its own `token`. Without the
-    /// same probe a bad milestone token would only surface later, when
-    /// funding that milestone fails, leaving the agreement half-usable. Each
-    /// distinct milestone token address is probed once.
-    ///
-    /// Appended as discriminant `19` per the stability rule above (`18` is the
-    /// highest already assigned).
-    InvalidMilestoneToken = 19,
-}
+    /// Appended as discr
