@@ -34,6 +34,16 @@ pub enum DataKey {
     /// the deadline they care about instead of deserialising a whole-agreement
     /// `Map<u32, u64>` whose cost grew with milestone count.
     Deadline(BytesN<32>, u32),
+    /// Persistent storage key for the ledger timestamp at which a milestone's
+    /// dispute was raised, addressed by the agreement ID and the milestone's
+    /// index within it.
+    ///
+    /// Recorded when a milestone enters `Disputed` (#898) so the contract has a
+    /// durable record of when the resolver stopped being able to settle it. It
+    /// lives beside the milestone rather than on [`crate::types::Milestone`] so
+    /// the `get_agreement` / `get_milestone` return types stay unchanged for
+    /// existing callers, mirroring [`DataKey::Deadline`].
+    DisputeRaisedAt(BytesN<32>, u32),
     /// Persistent storage key for the index of agreement IDs in which the
     /// given address is the *payer*.
     ///
@@ -130,6 +140,7 @@ fn bump_agreement_ttls(env: &Env, id: &BytesN<32>, milestone_count: u32) {
     for milestone_id in 0..milestone_count {
         bump_ttl(env, &DataKey::Milestone(id.clone(), milestone_id));
         bump_ttl(env, &DataKey::Deadline(id.clone(), milestone_id));
+        bump_ttl(env, &DataKey::DisputeRaisedAt(id.clone(), milestone_id));
     }
 }
 
@@ -160,111 +171,4 @@ pub fn write_agreement(
         token: agreement.token.clone(),
         dispute_resolver: agreement.dispute_resolver.clone(),
         total_amount: agreement.total_amount,
-        milestone_count: agreement.milestones.len(),
-        released_amounts: agreement.released_amounts.clone(),
-        open_milestones: agreement.milestones.len(),
-        refunded_milestones: 0,
-    };
-
-    let header_key = DataKey::Agreement(id.clone());
-    env.storage().persistent().set(&header_key, &header);
-    bump_ttl(env, &header_key);
-
-    for milestone_id in 0..header.milestone_count {
-        let milestone = agreement
-            .milestones
-            .get(milestone_id)
-            .ok_or(TrellisError::InvalidMilestone)?;
-
-        write_milestone(env, id, milestone_id, &milestone)?;
-    }
-
-    Ok(())
-}
-
-/// Persist one milestone of agreement `id` and renew its TTL.
-///
-/// This is the single write path for milestone state, so every transition
-/// (`lock_funds`, `submit_work`, `approve_milestone`, …) rewrites exactly one
-/// ledger entry regardless of how many milestones the agreement has.
-pub fn write_milestone(
-    env: &Env,
-    id: &BytesN<32>,
-    milestone_id: u32,
-    milestone: &Milestone,
-) -> Result<(), TrellisError> {
-    let key = DataKey::Milestone(id.clone(), milestone_id);
-    env.storage().persistent().set(&key, milestone);
-    bump_ttl(env, &key);
-    Ok(())
-}
-
-/// Read one milestone of agreement `id`.
-///
-/// Returns [`TrellisError::MilestoneNotFound`] if the entry is absent.
-pub fn read_milestone(
-    env: &Env,
-    id: &BytesN<32>,
-    milestone_id: u32,
-) -> Result<Milestone, TrellisError> {
-    env.storage()
-        .persistent()
-        .get(&DataKey::Milestone(id.clone(), milestone_id))
-        .ok_or(TrellisError::MilestoneNotFound)
-}
-
-/// Persist the deadline for one milestone of agreement `id` and renew its TTL.
-///
-/// Storing one entry per milestone (#757) keeps this an O(1) write: callers
-/// never load or rewrite the deadlines of other milestones.
-pub fn write_deadline(env: &Env, id: &BytesN<32>, milestone_id: u32, deadline: u64) {
-    let key = DataKey::Deadline(id.clone(), milestone_id);
-    env.storage().persistent().set(&key, &deadline);
-    bump_ttl(env, &key);
-}
-
-/// Read the deadline for one milestone of agreement `id`.
-///
-/// Returns `None` if no deadline was recorded for that milestone.
-pub fn read_deadline(env: &Env, id: &BytesN<32>, milestone_id: u32) -> Option<u64> {
-    env.storage()
-        .persistent()
-        .get(&DataKey::Deadline(id.clone(), milestone_id))
-}
-
-// ---------------------------------------------------------------------------
-// Admin storage helpers (#883)
-//
-// The admin and pending-admin addresses are contract-wide singletons, so they
-// live in instance storage rather than persistent storage. Instance entries
-// share the contract instance's TTL and are always loaded with the contract,
-// which is exactly what privileged entrypoints like `upgrade` need.
-// ---------------------------------------------------------------------------
-
-/// Persist the contract admin address in instance storage.
-pub fn write_admin(env: &Env, admin: &Address) {
-    env.storage().instance().set(&DataKey::Admin, admin);
-}
-
-/// Read the contract admin address from instance storage.
-///
-/// Returns `None` when no admin has been configured, so callers such as
-/// `upgrade` can map a missing admin to [`TrellisError::Unauthorized`].
-pub fn read_admin(env: &Env) -> Option<Address> {
-    env.storage().instance().get(&DataKey::Admin)
-}
-
-/// Persist a proposed admin address awaiting acceptance in instance storage.
-pub fn write_pending_admin(env: &Env, admin: &Address) {
-    env.storage().instance().set(&DataKey::PendingAdmin, admin);
-}
-
-/// Read the proposed admin address, if any.
-pub fn read_pending_admin(env: &Env) -> Option<Address> {
-    env.storage().instance().get(&DataKey::PendingAdmin)
-}
-
-/// Remove any proposed admin address from instance storage.
-pub fn clear_pending_admin(env: &Env) {
-    env.storage().instance().remove(&DataKey::PendingAdmin);
-}
+        milestone_count: agreement.milestones.len()
