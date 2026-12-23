@@ -10,6 +10,7 @@ const DEFAULT_POLL_INTERVAL_MS = 1000;
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 15000;
 const DEFAULT_MAX_LIMIT = 200;
 const DEFAULT_LIMIT = 50;
+const DEFAULT_SNAPSHOT_LIMIT = 500;
 
 /**
  * Create the indexer HTTP server.
@@ -71,6 +72,7 @@ export function createIndexerServer({
       if (req.method === 'GET' && pathname === '/stream/events') {
         return handleStreamEvents(req, res, {
           store,
+          agreementId: url.searchParams.get('agreementId'),
           cursor: url.searchParams.get('cursor'),
           clients,
           clientsByIp,
@@ -213,6 +215,7 @@ function unregisterClient(clients, clientsByIp, ip, client) {
 function handleStreamEvents(req, res, opts) {
   const {
     store,
+    agreementId,
     cursor,
     clients,
     clientsByIp,
@@ -283,6 +286,20 @@ function handleStreamEvents(req, res, opts) {
     }
   };
 
+  const sendSnapshot = async () => {
+    if (closed || !agreementId || typeof store.eventsForAgreement !== 'function') return;
+    const rows = await store.eventsForAgreement(agreementId, {
+      limit: DEFAULT_SNAPSHOT_LIMIT + 1,
+    });
+    const truncated = rows.length > DEFAULT_SNAPSHOT_LIMIT;
+    const events = truncated ? rows.slice(0, DEFAULT_SNAPSHOT_LIMIT) : rows;
+    const nextCursor = truncated ? events[events.length - 1].ledger : null;
+    const payload = truncated
+      ? { events, truncated: true, nextCursor }
+      : { events, truncated: false, nextCursor: null };
+    write(`event: snapshot\ndata: ${JSON.stringify(payload)}\n\n`);
+  };
+
   const flush = async () => {
     if (closed) return;
     const events = await store.listEvents({ cursor: lastId, limit: 100 });
@@ -294,7 +311,9 @@ function handleStreamEvents(req, res, opts) {
     }
   };
 
-  flush().catch(() => cleanup());
+  sendSnapshot()
+    .then(() => flush())
+    .catch(() => cleanup());
 
   pollTimer = setInterval(() => {
     flush().catch(() => cleanup());
