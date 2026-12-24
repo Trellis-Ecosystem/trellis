@@ -1,3 +1,4 @@
+import { createShutdown } from './shutdown.js'
 import { EventStore } from './store.js'
 import { Ingester } from './ingest.js'
 import { createIndexerServer } from './server.js'
@@ -75,10 +76,12 @@ server.listen(config.port, () => {
   ingester.start()
 })
 
+const shutdown = createShutdown({ ingester, server, store })
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
-    ingester.stop()
-    server.close(() => process.exit(0))
-    server.closeAllConnections()
+    shutdown().catch((error) => {
+      console.error('[indexer] shutdown failed:', error)
+      process.exitCode = 1
+    })
   })
 }

@@ -4,15 +4,16 @@ import { decodeBytesHex, decodeSymbol } from './scval.js'
 const PAGE_LIMIT = 100
 const RPC_TIMEOUT_MS = 30_000
 
-async function rpcCall(rpcUrl, method, params) {
+async function rpcCall(rpcUrl, method, params, signal) {
   const response = await fetch(rpcUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-    signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(RPC_TIMEOUT_MS)]),
   })
   if (!response.ok) throw new Error(`RPC HTTP ${response.status}`)
   const json = await response.json()
+  signal.throwIfAborted()
   if (json.error) {
     const err = new Error(`RPC error ${json.error.code}: ${json.error.message}`)
     err.rpcCode = json.error.code
@@ -69,13 +70,17 @@ export class Ingester extends EventEmitter {
     this.log = log
     this.timer = null
     this.stopped = false
+    this.running = false
+    this.controller = new AbortController()
+    this.pollPromise = null
     this.rpcLatestLedger = null
     this.lastPollAt = null
     this.lastError = null
   }
 
   start() {
-    this.stopped = false
+    if (this.running || this.stopped) return
+    this.running = true
     const loop = async () => {
       await this.pollOnce()
       if (!this.stopped) this.timer = setTimeout(loop, this.pollIntervalMs)
@@ -86,21 +91,38 @@ export class Ingester extends EventEmitter {
   stop() {
     this.stopped = true
     if (this.timer) clearTimeout(this.timer)
+    this.timer = null
+    this.controller.abort()
+    return this.pollPromise ?? Promise.resolve()
   }
 
-  async pollOnce() {
+  pollOnce() {
+    if (this.stopped) return Promise.resolve()
+    if (!this.pollPromise) {
+      this.pollPromise = Promise.resolve().then(() => this.runPoll()).finally(() => {
+        this.pollPromise = null
+      })
+    }
+    return this.pollPromise
+  }
+
+  async runPoll() {
+    const { signal } = this.controller
     // Events stored but not yet broadcast. Emitted after each page so a
     // mid-cycle failure never drops events that already reached the store.
     let pending = []
     try {
+      signal.throwIfAborted()
       // Drain every available page so a long outage catches up in one cycle.
       for (;;) {
         const page = await this.fetchPage()
+        signal.throwIfAborted()
         const normalized = page.events.map((raw) => normalize(raw, this.contractId))
         const inserted = this.store.insertMany(normalized)
         if (inserted.length > 0) {
           pending = pending.concat(inserted)
           this.emit('events', inserted)
+          signal.throwIfAborted()
         }
         if (page.cursor) {
           this.store.setMeta('cursor', page.cursor)
@@ -116,6 +138,7 @@ export class Ingester extends EventEmitter {
       this.lastPollAt = new Date().toISOString()
       this.lastError = null
     } catch (err) {
+      if (signal.aborted) return
       this.lastError = err instanceof Error ? err.message : String(err)
       this.log.error('[indexer] poll failed:', this.lastError)
       if (pending.length > 0) this.emit('events', pending)
@@ -123,6 +146,8 @@ export class Ingester extends EventEmitter {
   }
 
   async fetchPage() {
+    const { signal } = this.controller
+    signal.throwIfAborted()
     const filters = [{ type: 'contract', contractIds: [this.contractId] }]
     const cursor = this.store.getMeta('cursor')
 
@@ -131,17 +156,18 @@ export class Ingester extends EventEmitter {
         const result = await rpcCall(this.rpcUrl, 'getEvents', {
           filters,
           pagination: { cursor, limit: PAGE_LIMIT },
-        })
+        }, signal)
         return this.pageFrom(result)
       } catch (err) {
         // A cursor older than the node's retention window is rejected with
         // -32600 (invalid request). Restart from the oldest ledger the node
         // still has and record the gap rather than stalling forever.
         if (err.rpcCode !== -32600) throw err
-        const { oldestLedger } = await rpcCall(this.rpcUrl, 'getHealth')
+        const { oldestLedger } = await rpcCall(this.rpcUrl, 'getHealth', undefined, signal)
         this.log.warn(`[indexer] cursor ${cursor} is outside RPC retention; resuming at ledger ${oldestLedger}`)
         const gap = { cursor, resumedAtLedger: oldestLedger, detectedAt: new Date().toISOString() }
         this.emit('gap', gap)
+        signal.throwIfAborted()
         this.store.setMeta('last_gap', JSON.stringify(gap))
         return this.firstPage(filters, oldestLedger)
       }
@@ -150,16 +176,18 @@ export class Ingester extends EventEmitter {
     const configured = this.store.getMeta('start_ledger')
     const startLedger = configured
       ? Number(configured)
-      : (await rpcCall(this.rpcUrl, 'getHealth')).oldestLedger
+      : (await rpcCall(this.rpcUrl, 'getHealth', undefined, signal)).oldestLedger
     return this.firstPage(filters, startLedger)
   }
 
   async firstPage(filters, startLedger) {
+    const { signal } = this.controller
+    signal.throwIfAborted()
     const result = await rpcCall(this.rpcUrl, 'getEvents', {
       startLedger,
       filters,
       pagination: { limit: PAGE_LIMIT },
-    })
+    }, signal)
     return this.pageFrom(result)
   }
 
