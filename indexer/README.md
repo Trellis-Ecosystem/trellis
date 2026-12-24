@@ -57,3 +57,13 @@ The `/stream/*` endpoints return `429` when the requesting IP already has
 
 See [DEPLOYMENT.md](../DEPLOYMENT.md#event-indexer--real-time-relay) for
 production deployment and the data-retention model.
+
+## Shutdown
+
+SIGINT and SIGTERM stop new polls, abort the active RPC request (including
+response-body reads), drain the current poll and HTTP connections, and then
+close SQLite. Repeated signals share the same shutdown operation. An ingester
+instance is one-shot: after `await ingester.stop()` it cannot be restarted or
+polled again; create a new instance if a new service lifecycle is needed.
+
+Run the shutdown regressions with `node --test test/shutdown.test.js`.
