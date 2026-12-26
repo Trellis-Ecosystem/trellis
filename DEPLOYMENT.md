@@ -89,36 +89,23 @@ target/wasm32-unknown-unknown/release/trellis_core.wasm
 
 ### Step 3 — Deploy to testnet
 
-```bash
-cd "$(git rev-parse --show-toplevel)"
-stellar contract deploy \
-  --wasm target/wasm32-unknown-unknown/release/trellis_core.wasm \
-  --source trellis-deployer \
-  --network testnet
-```
-
-This returns a `C...` contract address. Save it — you'll need it for all CLI commands.
-
-### Step 3b — Set the contract admin
-
-The contract has no admin until one is set. The first call to `set_admin` must
-be signed by the address that will own upgrades (normally the deployer
-identity), and it can only be called once — a second call fails with
-`AdminAlreadySet`. Do this immediately after deploying, before any agreement
-is created:
+The contract's admin is set by its constructor at deploy time, so the admin
+address must be passed as a constructor argument. The admin is the address
+that will own upgrades (normally the deployer identity):
 
 ```bash
 cd "$(git rev-parse --show-toplevel)"
 ADMIN_ADDRESS="$(stellar keys address trellis-deployer)"
-stellar contract invoke \
-  --id <your contract ID> \
+stellar contract deploy \
+  --wasm target/wasm32-unknown-unknown/release/trellis_core.wasm \
   --source trellis-deployer \
   --network testnet \
-  -- set_admin \
-  --admin "$ADMIN_ADDRESS"
+  -- --admin "$ADMIN_ADDRESS"
 ```
 
-Verify it took effect:
+This returns a `C...` contract address. Save it — you'll need it for all CLI commands.
+
+Verify the admin was stored:
 
 ```bash
 stellar contract invoke \
@@ -135,6 +122,38 @@ stellar contract invoke \
 > payee or resolver identity for it, and plan to move to a multisig or
 > governance-controlled admin before mainnet. See
 > [Upgrading a deployed contract](#upgrading-a-deployed-contract).
+
+### Step 3b — Transfer the contract admin (optional)
+
+Admin ownership can be handed over in two steps so a typo can't lock the
+contract out of upgrades:
+
+1. The **current admin** calls `propose_admin` with the new admin address.
+2. The **new admin** calls `accept_admin` to take ownership.
+
+```bash
+cd "$(git rev-parse --show-toplevel)"
+NEW_ADMIN_ADDRESS="$(stellar keys address trellis-new-admin)"
+
+# 1. Current admin proposes the new admin
+stellar contract invoke \
+  --id <your contract ID> \
+  --source trellis-deployer \
+  --network testnet \
+  -- propose_admin \
+  --new_admin "$NEW_ADMIN_ADDRESS"
+
+# 2. New admin accepts
+stellar contract invoke \
+  --id <your contract ID> \
+  --source trellis-new-admin \
+  --network testnet \
+  -- accept_admin
+```
+
+Until `accept_admin` is called, the original admin remains in control and
+`get_admin` still returns the old address. `propose_admin` and `accept_admin`
+both fail with `Unauthorized` when called by the wrong address.
 
 ### Step 4 — Set environment variables
 
@@ -514,7 +533,9 @@ out a new contract ID.
    echo "$NEW_WASM_HASH"
    ```
 3. Call the upgrade entrypoint as the admin. The call must be signed by the
-   admin address set in [Step 3b](#step-3b--set-the-contract-admin):
+   admin address passed to the constructor at deploy time (see
+   [Step 3](#step-3--deploy-to-testnet)), or the current admin if ownership was
+   transferred via `propose_admin` / `accept_admin`:
    ```bash
    stellar contract invoke \
      --id "$TRELLIS_CONTRACT_ID" \
@@ -523,8 +544,8 @@ out a new contract ID.
      -- upgrade \
      --new_wasm_hash "$NEW_WASM_HASH"
    ```
-   A call from any other address fails with `Unauthorized`; calling before an
-   admin is set fails with `AdminNotSet`.
+   A call from any other address fails with `Unauthorized`. Confirm the current
+   admin with `get_admin` before upgrading.
 4. Smoke-test the upgraded contract: `trellis status` on a known agreement,
    then `trellis health`. If the new code changed storage layout, run the
    migration steps documented in that release's notes.
@@ -734,7 +755,8 @@ network:
 | `cancel-milestone` | ✅ Implemented | Cancels unfunded milestones |
 | `extend-ttl` | ✅ Implemented | Renews an agreement's ledger TTL; used by the TTL keeper (Issue #494) |
 | `get_agreements_for` | ✅ Implemented | Read-only on-chain index of agreement IDs by payer/payee address (Issue #458) |
-| `set_admin` / `get_admin` | ✅ Implemented | One-time admin assignment for upgrades (Issue #459) |
+| `get_admin` | ✅ Implemented | Returns the current admin address (Issue #459) |
+| `propose_admin` / `accept_admin` | ✅ Implemented | Two-step admin transfer (Issue #883) |
 | `upgrade` | ✅ Implemented | Admin-gated in-place WASM update (Issue #459) |
 
 ---
@@ -931,9 +953,11 @@ See [indexer/README.md](indexer/README.md) for every option and endpoint.
   fully supports `wasm32v1-none`.
 
 - **Upgrades:** the contract can be upgraded in place by its admin (see
-  [Upgrading a Deployed Contract](#upgrading-a-deployed-contract)). A single
-  admin address controls upgrades at this stage — a known centralization
-  tradeoff, not a bug.
+  [Upgrading a Deployed Contract](#upgrading-a-deployed-contract)). The admin
+  is set by the contract constructor at deploy time (`-- --admin <address>`)
+  and can be transferred with `propose_admin` / `accept_admin`. A single admin
+  address controls upgrades at this stage — a known centralization tradeoff,
+  not a bug.
 
 - **Multi-token agreements:** each milestone stores its own token, so one
   agreement can pay out in several assets. `--token` on `init` is the default;

@@ -352,6 +352,20 @@ pub fn deadline_set(env: &Env, agreement_id: BytesN<32>, milestone_id: u32, dead
     );
 }
 
+/// Emitted when the payer removes a milestone's deadline.
+///
+/// Topics: `("trls_dclr", agreement_id)`
+/// Data:   `(milestone_id)`
+///
+/// After this event the milestone has no deadline set, so the deadline
+/// fallback can no longer expire it.
+pub fn deadline_cleared(env: &Env, agreement_id: BytesN<32>, milestone_id: u32) {
+    env.events().publish(
+        (symbol_short!("trls_dclr"), agreement_id.clone()),
+        (milestone_id,),
+    );
+}
+
 /// Emitted when a milestone is closed by the deadline fallback.
 ///
 /// Topics: `("trls_expd", agreement_id)`

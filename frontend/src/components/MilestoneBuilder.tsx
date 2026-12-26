@@ -213,4 +213,13 @@ export default function MilestoneBuilder({ milestones, onChange, onValidationCha
                 placeholder="Describe this milestone"
                 value={milestone.description}
                 onChange={(e) => updateMilestone(index, 'description', e.target.value)}
-                className="w-full
+                className="w-full px-3 py-2 bg-navy-700 dark:bg-navy-700 light:bg-gray-100 border border-navy-600 text-white dark:text-white light:text-gray-900 rounded-lg focus:outline-none focus:border-cyan-400"
+              />
+            </div>
+          </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}

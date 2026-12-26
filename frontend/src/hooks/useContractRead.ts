@@ -37,11 +37,6 @@ export function useContractRead<T = unknown>(
   enabled = true,
 ): UseContractReadResult<T> {
   const serializedArgs = JSON.stringify(args.map((arg) => arg.toXDR('base64')))
-  const requestKey = JSON.stringify([method, serializedArgs])
-  const [previousRequestKey, setPreviousRequestKey] = useState(requestKey)
-  const [data, setData] = useState<T | null>(null)
-  const [status, setStatus] = useState<ReadStatus>('idle')
-  const [error, setError] = useState<string | null>(null)
   const [refetchTrigger, setRefetchTrigger] = useState(0)
   const request = useMemo(() => ({ method, args, enabled, refetchTrigger }), [method, args, enabled, refetchTrigger])
   const [response, setResponse] = useState<{
@@ -50,13 +45,6 @@ export function useContractRead<T = unknown>(
     error: string | null
     errorKind: ReadErrorKind | null
   } | null>(null)
-
-  if (requestKey !== previousRequestKey) {
-    setPreviousRequestKey(requestKey)
-    setData(null)
-    setStatus(enabled ? 'loading' : 'idle')
-    setError(null)
-  }
 
   const refetch = useCallback(() => {
     setRefetchTrigger((prev) => prev + 1)
@@ -122,5 +110,24 @@ export function useContractRead<T = unknown>(
     return () => controller.abort()
   }, [method, serializedArgs, enabled, refetchTrigger])
 
-  return { data, status, loading: status === 'loading', error, refetch }
+  // Derive everything from the single stored response. A response that belongs
+  // to an older/superseded request is ignored.
+  const currentResponse = response && response.request === request ? response : null
+
+  const status: ReadStatus = currentResponse
+    ? currentResponse.error !== null
+      ? 'error'
+      : 'success'
+    : enabled
+      ? 'loading'
+      : 'idle'
+
+  return {
+    data: currentResponse?.data ?? null,
+    status,
+    loading: status === 'loading',
+    error: currentResponse?.error ?? null,
+    errorKind: currentResponse?.errorKind ?? null,
+    refetch,
+  }
 }
