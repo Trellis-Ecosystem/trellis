@@ -4,17 +4,49 @@
 > **Scope:** Full codebase audit — frontend (React/TypeScript), contracts (Soroban Rust), CLI (Rust)
 > **Total Issues Found:** 69
 
+> [!IMPORTANT]
+> **This audit is a point-in-time snapshot of the codebase as of 2026-07-30.**
+> Findings listed below may have been fixed since the audit was written. Before opening an
+> issue or starting work on an item, check its **Status** column and verify against the
+> current code. CRITICAL and HIGH findings carry a verified status with a reference to the
+> fixing commit or PR; MEDIUM and LOW findings are unverified and should be re-checked
+> against `main` first.
+
 ---
 
 ## Summary
 
-| Severity | Frontend | Contracts | CLI | Total |
-|----------|----------|-----------|-----|-------|
-| CRITICAL | 5        | 0         | 3   | 8     |
-| HIGH     | 5        | 6         | 0   | 11    |
-| MEDIUM   | 10       | 9         | 0   | 19    |
-| LOW      | 20       | 8         | 3   | 31    |
-| **Total**| **40**   | **23**    | **6**| **69**|
+| Severity | Frontend | Contracts | CLI | Total | Fixed (verified) |
+|----------|----------|-----------|-----|-------|------------------|
+| CRITICAL | 5        | 0         | 3   | 8     | 8                |
+| HIGH     | 5        | 6         | 0   | 11    | 11               |
+| MEDIUM   | 10       | 9         | 0   | 19    | not verified     |
+| LOW      | 20       | 8         | 3   | 31    | not verified     |
+| **Total**| **40**   | **23**    | **6**| **69**| **19 / 19 CRITICAL+HIGH** |
+
+### Status of CRITICAL and HIGH findings
+
+| ID | Title | Status | Reference |
+|----|-------|--------|-----------|
+| C-1 | `ExplorerLink` missing import in `StatusPage.tsx` | Fixed | `frontend/src/pages/StatusPage.tsx:8` imports `ExplorerLink` |
+| C-2 | `Buffer` is not defined in browser — `useAgreement.ts` | Fixed | `frontend/src/hooks/useAgreement.ts` uses `Uint8Array` hex decoding |
+| C-3 | `Buffer` is not defined in browser — `useAgreementEvents.ts` | Fixed | `frontend/src/hooks/useAgreementEvents.ts` uses `Uint8Array` hex decoding |
+| C-4 | `Buffer` is not defined in browser — `MilestoneActions.tsx` | Fixed | `frontend/src/components/MilestoneActions.tsx` uses `Uint8Array` hex decoding |
+| C-5 | `__APP_VERSION__` is not defined | Fixed | `frontend/vite.config.ts` defines `__APP_VERSION__` via `define` |
+| C-6 | `confirm_action` function does not exist | Fixed | `cli/trellis_cli/src/commands/mod.rs:363` defines `confirm_action` |
+| C-7 | `yes` variable used but not in scope | Fixed | `yes: bool` threaded through `run_init`, `run_submit_work`, `run_resolve_dispute` and dispatch arms |
+| C-8 | Extra quotes wrapping `agreement_id` in `run_milestone_status` | Fixed | `cli/trellis_cli/src/commands/mod.rs` passes `agreement_id` without literal quotes |
+| H-1 | `verbatimModuleSyntax` violation in `ThemeContext.tsx` | Fixed | `frontend/src/context/ThemeContext.tsx:1` uses `type ReactNode` |
+| H-2 | `BigInt(non-integer)` throws on fractional amounts | Fixed | `frontend/src/pages/CreateAgreementPage.tsx` wraps the product in `Math.round` |
+| H-3 | Wrong validator for token/contract addresses | Fixed | `frontend/src/pages/CreateAgreementPage.tsx` validates token with `StrKey.isValidContractId` |
+| H-4 | Wrong explorer entity type for agreement ID | Fixed | `frontend/src/pages/AgreementHistoryPage.tsx` no longer links agreement IDs as contracts |
+| H-5 | Navbar test expects ALL links to match Stellar Expert | Fixed | `frontend/src/components/Navbar.test.tsx` filters to external explorer links |
+| H-6 | Missing space in CSS class name in `HowItWorks.tsx` | Fixed | `frontend/src/components/HowItWorks.tsx:64` has the separating space |
+| H-7 | `.env` file committed to version control (or at risk of being) | Fixed | `contracts/trellis_core/.env` is ignored by `.gitignore` and not tracked |
+| H-8 | Secret key passed as CLI argument (visible in process list) | Fixed | `cli/trellis_cli/src/rpc.rs` rejects raw `S...` keys and uses a named identity |
+| H-9 | `test_happy_path` event assertion is effectively a no-op | Fixed | `contracts/trellis_core/src/test.rs` asserts emitted event names/data |
+| H-10 | No authorization tests — `mock_all_auths` bypasses all auth checks | Fixed | `contracts/trellis_core/src/test.rs` adds `Unauthorized` tests with targeted auth mocking |
+| H-11 | CONTRIBUTING.md lists tests that don't exist | Fixed | `CONTRIBUTING.md` test list matches `contracts/trellis_core/src/test.rs` |
 
 ---
 
@@ -22,48 +54,56 @@
 
 ### C-1. `ExplorerLink` missing import in `StatusPage.tsx`
 
+- **Status:** Fixed — `ExplorerLink` is imported at `frontend/src/pages/StatusPage.tsx:8`.
 - **File:** `frontend/src/pages/StatusPage.tsx` (lines 121, 125, 129, 133, 137)
 - **Description:** `<ExplorerLink>` is used 5 times but never imported. This will cause a `ReferenceError` at runtime when rendering any agreement page.
 - **Fix:** Add `import { ExplorerLink } from '../components/ExplorerLink'`
 
 ### C-2. `Buffer` is not defined in browser — `useAgreement.ts`
 
+- **Status:** Fixed — hex decoding now uses `Uint8Array` (no `Buffer` reference remains).
 - **File:** `frontend/src/hooks/useAgreement.ts:15`
 - **Description:** `Buffer.from(agreementId, 'hex')` — `Buffer` is a Node.js global and is not available in the browser. This will throw `ReferenceError: Buffer is not defined`.
 - **Fix:** Replace with `Uint8Array`-based hex decoding, or add `import { Buffer } from 'buffer'` and configure Vite to provide the `buffer` polyfill via `vite.config.ts`.
 
 ### C-3. `Buffer` is not defined in browser — `useAgreementEvents.ts`
 
+- **Status:** Fixed — hex decoding now uses `Uint8Array` (no `Buffer` reference remains).
 - **File:** `frontend/src/hooks/useAgreementEvents.ts:35`
 - **Description:** Same `Buffer.from(agreementId, 'hex')` issue. Will crash at runtime.
 - **Fix:** Same as C-2.
 
 ### C-4. `Buffer` is not defined in browser — `MilestoneActions.tsx`
 
+- **Status:** Fixed — hex decoding now uses `Uint8Array` (no `Buffer` reference remains).
 - **File:** `frontend/src/components/MilestoneActions.tsx:33, 55, 80, 102`
 - **Description:** `Buffer.from(agreement.agreement_id, 'hex')` used in 4 places. Will crash at runtime.
 - **Fix:** Same as C-2.
 
 ### C-5. `__APP_VERSION__` is not defined
 
+- **Status:** Fixed — `__APP_VERSION__` is defined in `frontend/vite.config.ts` via the `define` option.
 - **File:** `frontend/src/App.tsx:55`
 - **Description:** `__APP_VERSION__` is used as a Vite global but it is never defined in `vite.config.ts`. This will throw a `ReferenceError` at runtime.
 - **Fix:** Define it in `vite.config.ts` via the `define` option, or use `import.meta.env.VITE_APP_VERSION`.
 
 ### C-6. `confirm_action` function does not exist — CLI will not compile
 
+- **Status:** Fixed — `confirm_action` is defined at `cli/trellis_cli/src/commands/mod.rs:363`.
 - **File:** `cli/trellis_cli/src/commands/mod.rs:352, 420, 515`
 - **Description:** `confirm_action(...)` is called in three places (`run_init`, `run_submit_work`, `run_resolve_dispute`) but the function is never defined. This will cause a **compilation failure**.
 - **Fix:** Define the `confirm_action` helper function.
 
 ### C-7. `yes` variable used but not in scope — CLI will not compile
 
+- **Status:** Fixed — `yes: bool` is now a parameter of `run_init`, `run_submit_work`, and `run_resolve_dispute` and is passed from the dispatch match arms.
 - **File:** `cli/trellis_cli/src/commands/mod.rs:357, 422, 519`
 - **Description:** `confirm_action(..., yes)` is called but `yes` is not a parameter of `run_init`, `run_submit_work`, or `run_resolve_dispute`, and the dispatch match arms (lines 220, 239, 256) do not destructure `yes` from the command structs. This will cause a **compilation failure**.
 - **Fix:** Add `yes: bool` parameter to each function and pass it from the dispatch match arms.
 
 ### C-8. Extra quotes wrapping `agreement_id` in `run_milestone_status`
 
+- **Status:** Fixed — `agreement_id` is passed to `stellar` without literal surrounding quotes.
 - **File:** `cli/trellis_cli/src/commands/mod.rs:591`
 - **Description:** `format!("\"{}\"", agreement_id)` wraps the agreement ID in literal double-quote characters. When passed via `Command::new("stellar").args(...)`, the quotes are part of the argument value, not shell escaping. The `stellar` CLI will receive `--agreement-id "0x..."` with literal quotes, causing the invocation to fail.
 - **Fix:** Use `agreement_id` directly without wrapping quotes:
@@ -78,66 +118,77 @@
 
 ### H-1. `verbatimModuleSyntax` violation in `ThemeContext.tsx`
 
+- **Status:** Fixed — `ReactNode` is imported with the `type` modifier at `frontend/src/context/ThemeContext.tsx:1`.
 - **File:** `frontend/src/context/ThemeContext.tsx:1`
 - **Description:** `import { ..., ReactNode } from 'react'` — `ReactNode` is a **type-only** export. With `"verbatimModuleSyntax": true` in `tsconfig.app.json`, TypeScript emits this import as-is into JavaScript, causing a runtime error because `ReactNode` is not a value.
 - **Fix:** Change to `import { ..., type ReactNode } from 'react'`.
 
 ### H-2. `BigInt(non-integer)` throws on fractional amounts
 
+- **Status:** Fixed — the scaled amount is wrapped in `Math.round(...)` before `BigInt(...)`.
 - **File:** `frontend/src/pages/CreateAgreementPage.tsx:96` (also `CreatePage.tsx` if similar)
 - **Description:** `BigInt(parseFloat(m.amount) * 1e7)` — floating point multiplication like `0.1 * 1e7` produces `1000000.0000000001`, which throws `TypeError: Cannot convert 1000000.0000000001 to a BigInt`.
 - **Fix:** `BigInt(Math.round(parseFloat(m.amount) * 1e7))`
 
 ### H-3. Wrong validator for token/contract addresses
 
+- **Status:** Fixed — the token field is validated with `StrKey.isValidContractId`.
 - **File:** `frontend/src/pages/CreateAgreementPage.tsx:47`
 - **Description:** `StrKey.decodeEd25519PublicKey(address)` validates G... addresses (Ed25519 public keys), but `formData.token` is a contract ID (C...). Contract IDs use `StrKey.decodeContractId`. This will reject valid contract addresses.
 - **Fix:** Use `StrKey.isValidContractId` for the token field.
 
 ### H-4. Wrong explorer entity type for agreement ID
 
+- **Status:** Fixed — agreement IDs are no longer rendered as `type="contract"` explorer links.
 - **File:** `frontend/src/pages/AgreementHistoryPage.tsx:115`
 - **Description:** `ExplorerLink type="contract" value={entry.agreementId}` — the agreement ID is a 64-char hex string, not a Stellar contract ID (C...). This creates a link to a non-existent contract page on Stellar Expert (404).
 - **Fix:** Remove the `ExplorerLink` for agreement IDs, or use a custom explorer type.
 
 ### H-5. Navbar test expects ALL links to match Stellar Expert
 
+- **Status:** Fixed — the test now filters to external explorer links before asserting the href pattern.
 - **File:** `frontend/src/components/Navbar.test.tsx:35`
 - **Description:** The test asserts `link.getAttribute('href')` matches `/^https:\/\/stellar\.expert\/explorer\//` for ALL links, but the Navbar contains `<Link>` components with internal paths like `/`, `/create`, `/status`, `/history` which render as `<a href="/">` etc. These will fail the regex.
 - **Fix:** Filter out internal links or use a more specific selector.
 
 ### H-6. Missing space in CSS class name in `HowItWorks.tsx`
 
+- **Status:** Fixed — a space now separates `text-navy-900` from the conditional classes.
 - **File:** `frontend/src/components/HowItWorks.tsx:64`
 - **Description:** `text-navy-900${typeof step.icon === 'string' ? ' font-bold text-sm' : ''}` — the `${` immediately follows `900` with no space, producing `text-navy-900font-bold text-sm` (joined `900font`). This class will be ignored by Tailwind.
 - **Fix:** Add a space: `text-navy-900 ${typeof step.icon === 'string' ? 'font-bold text-sm' : ''}`
 
 ### H-7. `.env` file committed to version control (or at risk of being)
 
+- **Status:** Fixed — `contracts/trellis_core/.env` is excluded by `.gitignore` and is not tracked in git.
 - **File:** `contracts/trellis_core/.env`
 - **Description:** The `.env` file contains `TRELLIS_CONTRACT_ID`, `STELLAR_RPC_URL`, `STELLAR_NETWORK_PASSPHRASE`, and `TRELLIS_SOURCE_KEY`. While `.gitignore` currently excludes it, the `.env.example` explicitly warns "Never commit a .env file that contains real secret keys." The pattern is dangerous — one misconfigured git command could leak secrets.
 - **Fix:** Ensure `.env` remains in `.gitignore`. Consider using `git secret` or GitHub Actions secrets for CI. Add a pre-commit hook.
 
 ### H-8. Secret key passed as CLI argument (visible in process list)
 
+- **Status:** Fixed — raw `S...` secret keys are rejected and a named identity is used instead.
 - **File:** `cli/trellis_cli/src/rpc.rs:62-64`
 - **Description:** `TRELLIS_SOURCE_KEY` can be either a named identity (safe) or a raw `S...` secret key. If it's a raw secret key, it is passed as a command-line argument to `stellar contract invoke`, which is visible to all users on the system via `ps`/`procfs`.
 - **Fix:** Use a temporary file or environment variable to pass the secret key, or validate that the value is not an `S...` key at the config level.
 
 ### H-9. `test_happy_path` event assertion is effectively a no-op
 
+- **Status:** Fixed — the test now asserts emitted event names and data rather than only a count.
 - **File:** `contracts/trellis_core/src/test.rs:132-136`
 - **Description:** The comment at line 130 states "env.events().all() returns an empty vec when mock_all_auths is used." So the test passes with zero events emitted. No event content is actually verified. The test only checks `>= 4`, not exact event names or data.
 - **Fix:** Use `env.mock_all_auths_allowing_non_root_auth()` or capture events without mocking all auths. Add explicit event assertions for each emitted event.
 
 ### H-10. No authorization tests — `mock_all_auths` bypasses all auth checks
 
+- **Status:** Fixed — tests now cover `TrellisError::Unauthorized` with targeted auth mocking.
 - **File:** `contracts/trellis_core/src/test.rs:46`
 - **Description:** `env.mock_all_auths()` is used in `setup()` and every test inherits it. Tests never verify that `require_auth()` is correctly called with the right addresses. There are no tests for `Unauthorized` errors, no tests where an attacker tries to call a payer-only function as the payee.
 - **Fix:** Add tests that call functions without appropriate authorization and verify `TrellisError::Unauthorized` is returned. Use targeted auth mocking.
 
 ### H-11. CONTRIBUTING.md lists tests that don't exist
 
+- **Status:** Fixed — the test list in `CONTRIBUTING.md` now matches the tests present in `contracts/trellis_core/src/test.rs`.
 - **File:** `CONTRIBUTING.md:113-116`
 - **Description:** Lists 4 tests that are not present in `test.rs`:
   - `test_init_empty_milestones_fails`
@@ -491,47 +542,52 @@ The CLI will not compile due to these **critical** issues:
 
 ## Suggested GitHub Issues
 
+> [!NOTE]
+> This list is a **historical to-do list from the 2026-07-30 audit**, not a list of open work.
+> Items marked **Resolved** below have already been fixed — **do not open duplicate issues for them**.
+> Items marked **Unverified** may or may not still apply; check the current code before filing.
+
 ### For Contributors (Good First Issues)
 
-| # | Title | Severity | Area |
-|---|-------|----------|------|
-| 1 | Replace `Buffer.from()` with browser-compatible hex decoding | Critical | Frontend |
-| 2 | Define `__APP_VERSION__` global in Vite config | Critical | Frontend |
-| 3 | Fix missing `ExplorerLink` import in `StatusPage.tsx` | Critical | Frontend |
-| 4 | Fix `verbatimModuleSyntax` violation for `ReactNode` import | High | Frontend |
-| 5 | Fix `BigInt` + floating point crash in amount conversion | High | Frontend |
-| 6 | Fix contract address validator (Ed25519 vs Contract ID) | High | Frontend |
-| 7 | Implement `confirm_action` helper and fix `yes` scope in CLI | Critical | CLI |
-| 8 | Fix extra quotes wrapping `agreement_id` in CLI | Critical | CLI |
-| 9 | Remove unused `router.ts` | Low | Frontend |
-| 10 | Remove unused `Layout.tsx` component | Low | Frontend |
-| 11 | Remove unused `AgreementStatusPage.tsx` | Low | Frontend |
-| 12 | Remove unused `CreateAgreementPage.tsx` | Low | Frontend |
-| 13 | Remove unused `@testing-library/user-event` dependency | Low | Frontend |
-| 14 | Add authorization tests for smart contract | High | Contracts |
-| 15 | Fix `test_happy_path` event assertions (currently no-op) | High | Contracts |
-| 16 | Fix missing space in CSS class in `HowItWorks.tsx` | High | Frontend |
-| 17 | Add overflow checks for milestone amount summing | Medium | Contracts |
-| 18 | Fix `get_milestone` error handling (swallows `AgreementNotFound`) | Medium | Contracts |
-| 19 | Add token address validation in `init` | Medium | Contracts |
-| 20 | Implement `queryAgreement()` and `queryEvents()` in `StatusPage.tsx` | Low | Frontend |
-| 21 | Implement form submission in `CreatePage.tsx` | Low | Frontend |
-| 22 | Add `extend_agreement_ttl` and `get_total_amount` tests | Low | Contracts |
-| 23 | Remove unused CLI dependencies (`ed25519-dalek`, `sha2`, `base64`) | Low | CLI |
-| 24 | Fix `stale closure` in `StatusPage.tsx` useEffect (missing deps) | Medium | Frontend |
-| 25 | Add `useCallback` to `refetch` in `useAgreementEvents` | Low | Frontend |
-| 26 | Fix `handleRetry` — unhandled promise rejections | Medium | Frontend |
-| 27 | Fix `errorResult` possibly undefined in `useContractInvoke` | Medium | Frontend |
-| 28 | Fix `NaN` guard in `useCountUp` hook | Low | Frontend |
-| 29 | Fix `Navbar.test.tsx` — internal links fail Stellar Expert regex | High | Frontend |
-| 30 | Fix `AbortSignal.timeout()` browser compatibility | Low | Frontend |
-| 31 | Fix `is_transient_error` matching "network" too broadly | Medium | CLI |
-| 32 | Fix brittle `extract_tx_hash` / `extract_events` string parsing | Medium | CLI |
-| 33 | Fix `DEPLOYMENT.md` path inconsistency | Low | Docs |
-| 34 | Fix `CONTRIBUTING.md` — remove references to non-existent tests | High | Docs |
-| 35 | Add stellar CLI version check in `validate_environment` | Low | CLI |
-| 36 | Fix `config.rs` — validate contract_id format | Low | CLI |
-| 37 | Fix inconsistent confirmation prompts across CLI commands | Medium | CLI |
-| 38 | Remove dead code guard in `useContractStats.ts` | Medium | Frontend |
-| 39 | Remove dead code `!!NETWORK_PASSPHRASE` in `WalletContext.tsx` | Medium | Frontend |
-| 40 | Fix `render_json` silent failure on `unwrap_or_default()` | Medium | CLI |
+| # | Title | Severity | Area | Status |
+|---|-------|----------|------|--------|
+| 1 | Replace `Buffer.from()` with browser-compatible hex decoding | Critical | Frontend | Resolved (C-2, C-3, C-4) |
+| 2 | Define `__APP_VERSION__` global in Vite config | Critical | Frontend | Resolved (C-5) |
+| 3 | Fix missing `ExplorerLink` import in `StatusPage.tsx` | Critical | Frontend | Resolved (C-1) |
+| 4 | Fix `verbatimModuleSyntax` violation for `ReactNode` import | High | Frontend | Resolved (H-1) |
+| 5 | Fix `BigInt` + floating point crash in amount conversion | High | Frontend | Resolved (H-2) |
+| 6 | Fix contract address validator (Ed25519 vs Contract ID) | High | Frontend | Resolved (H-3) |
+| 7 | Implement `confirm_action` helper and fix `yes` scope in CLI | Critical | CLI | Resolved (C-6, C-7) |
+| 8 | Fix extra quotes wrapping `agreement_id` in CLI | Critical | CLI | Resolved (C-8) |
+| 9 | Remove unused `router.ts` | Low | Frontend | Unverified |
+| 10 | Remove unused `Layout.tsx` component | Low | Frontend | Unverified |
+| 11 | Remove unused `AgreementStatusPage.tsx` | Low | Frontend | Unverified |
+| 12 | Remove unused `CreateAgreementPage.tsx` | Low | Frontend | Unverified |
+| 13 | Remove unused `@testing-library/user-event` dependency | Low | Frontend | Unverified |
+| 14 | Add authorization tests for smart contract | High | Contracts | Resolved (H-10) |
+| 15 | Fix `test_happy_path` event assertions (currently no-op) | High | Contracts | Resolved (H-9) |
+| 16 | Fix missing space in CSS class in `HowItWorks.tsx` | High | Frontend | Resolved (H-6) |
+| 17 | Add overflow checks for milestone amount summing | Medium | Contracts | Unverified |
+| 18 | Fix `get_milestone` error handling (swallows `AgreementNotFound`) | Medium | Contracts | Unverified |
+| 19 | Add token address validation in `init` | Medium | Contracts | Unverified |
+| 20 | Implement `queryAgreement()` and `queryEvents()` in `StatusPage.tsx` | Low | Frontend | Unverified |
+| 21 | Implement form submission in `CreatePage.tsx` | Low | Frontend | Unverified |
+| 22 | Add `extend_agreement_ttl` and `get_total_amount` tests | Low | Contracts | Unverified |
+| 23 | Remove unused CLI dependencies (`ed25519-dalek`, `sha2`, `base64`) | Low | CLI | Unverified |
+| 24 | Fix `stale closure` in `StatusPage.tsx` useEffect (missing deps) | Medium | Frontend | Unverified |
+| 25 | Add `useCallback` to `refetch` in `useAgreementEvents` | Low | Frontend | Unverified |
+| 26 | Fix `handleRetry` — unhandled promise rejections | Medium | Frontend | Unverified |
+| 27 | Fix `errorResult` possibly undefined in `useContractInvoke` | Medium | Frontend | Unverified |
+| 28 | Fix `NaN` guard in `useCountUp` hook | Low | Frontend | Unverified |
+| 29 | Fix `Navbar.test.tsx` — internal links fail Stellar Expert regex | High | Frontend | Resolved (H-5) |
+| 30 | Fix `AbortSignal.timeout()` browser compatibility | Low | Frontend | Unverified |
+| 31 | Fix `is_transient_error` matching "network" too broadly | Medium | CLI | Unverified |
+| 32 | Fix brittle `extract_tx_hash` / `extract_events` string parsing | Medium | CLI | Unverified |
+| 33 | Fix `DEPLOYMENT.md` path inconsistency | Low | Docs | Unverified |
+| 34 | Fix `CONTRIBUTING.md` — remove references to non-existent tests | High | Docs | Resolved (H-11) |
+| 35 | Add stellar CLI version check in `validate_environment` | Low | CLI | Unverified |
+| 36 | Fix `config.rs` — validate contract_id format | Low | CLI | Unverified |
+| 37 | Fix inconsistent confirmation prompts across CLI commands | Medium | CLI | Unverified |
+| 38 | Remove dead code guard in `useContractStats.ts` | Medium | Frontend | Unverified |
+| 39 | Remove dead code `!!NETWORK_PASSPHRASE` in `WalletContext.tsx` | Medium | Frontend | Unverified |
+| 40 | Fix `render_json` silent failure on `unwrap_or_default()` | Medium | CLI | Unverified |

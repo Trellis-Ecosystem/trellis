@@ -4,6 +4,7 @@ import { addToHistory } from '../lib/history'
 import { isValidHexAgreementId } from '../lib/agreementId'
 import { useAgreement } from '../hooks/useAgreement'
 import { useTotalAmount } from '../hooks/useTotalAmount'
+import { useAgreementTtl } from '../hooks/useAgreementTtl'
 import AgreementDetail from '../components/AgreementDetail'
 import EventFeed from '../components/EventFeed'
 
@@ -31,6 +32,18 @@ function AgreementStatusPage() {
 
   const { agreement, isLoading, isError, error, errorKind, refetch } = useAgreement(queriedId)
   const { totalAmount } = useTotalAmount(queriedId)
+  const {
+    ttl,
+    isAtRisk,
+    isLoading: isTtlLoading,
+    error: ttlError,
+    refetch: refetchTtl,
+  } = useAgreementTtl(agreement?.agreement_id ?? null)
+
+  const handleTtlExtended = () => {
+    refetchTtl()
+    refetch()
+  }
 
   // Viewing an agreement records it in the local history list.
   const loadedId = agreement?.agreement_id
@@ -124,7 +137,16 @@ function AgreementStatusPage() {
       {/* Agreement Data */}
       {agreement && !isLoading && (
         <div className="mt-10 space-y-6">
-          <AgreementDetail agreement={agreement} onUpdate={refetch} totalAmount={totalAmount} />
+          <AgreementDetail
+            agreement={agreement}
+            onUpdate={refetch}
+            totalAmount={totalAmount}
+            ttl={ttl}
+            isTtlAtRisk={isAtRisk}
+            isTtlLoading={isTtlLoading}
+            ttlError={ttlError}
+            onTtlExtended={handleTtlExtended}
+          />
           <EventFeed agreementId={agreement.agreement_id} />
         </div>
       )}

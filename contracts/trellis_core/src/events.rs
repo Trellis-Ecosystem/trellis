@@ -25,13 +25,14 @@ use soroban_sdk::{symbol_short, Address, BytesN, Env, String};
 //   5. "trls_dspt"  ( 9 chars) → symbol_short! — dispute_raised     (abbreviated)
 //   6. "trls_rslv"  ( 9 chars) → symbol_short! — milestone_resolved (abbreviated)
 //   7. "trls_cncl"  ( 9 chars) → symbol_short! — milestone_cancelled(abbreviated)
-//   8. "trls_ttle"  ( 9 chars) → symbol_short! — ttl_extended       (abbreviated)
+//   8. "trls_dcln"  ( 9 chars) → symbol_short! — milestone_declined (abbreviated)
 //   9. "trls_prtl"  ( 9 chars) → symbol_short! — funds_partially_released (abbreviated)
 //  10. "trls_cmpl"  ( 9 chars) → symbol_short! — agreement_completed (abbreviated)
-//  11. "trls_ddln"  ( 9 chars) → symbol_short! — deadline_set       (abbreviated)
-//  12. "trls_expd"  ( 9 chars) → symbol_short! — milestone_expired  (abbreviated)
-//  13. "trls_rrot"  ( 9 chars) → symbol_short! — resolver_rotated   (abbreviated)
-//  14. "trls_upgr"  ( 9 chars) → symbol_short! — contract_upgraded  (abbreviated)
+//  11. "trls_ttle"  ( 9 chars) → symbol_short! — ttl_extended       (abbreviated)
+//  12. "trls_ddln"  ( 9 chars) → symbol_short! — deadline_set       (abbreviated)
+//  13. "trls_expd"  ( 9 chars) → symbol_short! — milestone_expired  (abbreviated)
+//  14. "trls_rrot"  ( 9 chars) → symbol_short! — resolver_rotated   (abbreviated)
+//  15. "trls_dclr"  ( 9 chars) → symbol_short! — deadline_cleared   (abbreviated)
 //
 // All abbreviations follow the pattern: drop the vowels from the root word
 // while keeping enough consonants to be unambiguous.  They are intentional
@@ -54,11 +55,12 @@ use soroban_sdk::{symbol_short, Address, BytesN, Env, String};
 //  14. "trls_rrot" → (old_resolver: Address, new_resolver: Address)
 //  15. "trls_upgr" → (admin: Address, new_wasm_hash: BytesN<32>)
 //
-// `amount` semantics: on "released", "disputed" and "resolved" it is the
+// `amount` semantics: on "trls_rlsd", "trls_dspt" and "trls_rslv" it is the
 // amount still held in escrow for the milestone at the time of the call —
 // the milestone's configured `amount` minus anything already paid out via
 // `release_partial`. With no partial releases this equals the milestone's
-// stored amount. On "cancelled" it is the proposed (never funded) amount.
+// stored amount. On "trls_cncl" and "trls_dcln" it is the proposed (never
+// funded) amount.
 //
 // "trls_rslv" and "trls_cncl" are deliberately distinct: an indexer must be
 // able to tell an arbitrated dispute outcome apart from a payer walking back a
@@ -183,7 +185,8 @@ pub fn dispute_raised(
 /// Emitted when the dispute resolver settles a disputed milestone.
 ///
 /// This event means an arbitration ruling was made and tokens moved. It is
-/// **not** emitted for cancellations — see [`milestone_cancelled`].
+/// **not** emitted for cancellations — see [`milestone_cancelled`]
+/// (`"trls_cncl"`) and [`milestone_declined`] (`"trls_dcln"`).
 ///
 /// Topics: `("trls_rslv", agreement_id)`
 /// Data:   `(milestone_id, payer_amount, payee_amount)`
@@ -223,8 +226,8 @@ pub fn milestone_resolved(
 ///
 /// `amount` is the milestone's proposed amount. It was never escrowed, so no
 /// tokens move — it lets an indexer show "a $X milestone was withdrawn"
-/// without a separate query. Any future cancellation-adjacent event (e.g. a
-/// payee-side withdrawal) should carry the same trailing `amount` field.
+/// without a separate query. The payee-side counterpart, `"trls_dcln"`, carries
+/// the same trailing `amount` field.
 pub fn milestone_cancelled(
     env: &Env,
     agreement_id: BytesN<32>,
@@ -257,7 +260,7 @@ pub fn milestone_cancelled(
 ///
 /// `amount` is the milestone's proposed amount. It was never escrowed, so no
 /// tokens move — it lets an indexer show "a $X milestone was declined"
-/// without a separate query.
+/// without a separate query. It mirrors `"trls_cncl"` for the payee side.
 pub fn milestone_declined(
     env: &Env,
     agreement_id: BytesN<32>,
@@ -401,7 +404,7 @@ pub fn milestone_expired(
 /// rotation. No tokens move and no milestone changes status — the only effect
 /// is that `resolve_dispute` / `resolve_dispute_split` now gate on
 /// `new_resolver` instead of `old_resolver`, including for milestones that are
-/// already `Disputed`.
+/// already `Disputed`. The topic symbol is `"trls_rrot"`.
 pub fn resolver_rotated(
     env: &Env,
     agreement_id: BytesN<32>,
