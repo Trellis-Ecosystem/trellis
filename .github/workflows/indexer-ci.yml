@@ -47,18 +47,31 @@ jobs:
         run: npm test
 
       - name: Startup smoke test
+        env:
+          RPC_URL: http://127.0.0.1:8000
+          CONTRACT_ID: CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          DB_PATH: ':memory:'
+          PORT: '3000'
         run: |
           set -euo pipefail
-          # Boot the indexer briefly and confirm it starts without crashing.
-          # A non-zero exit or an early crash fails the job.
-          node src/server.js &
+          # Boot the indexer via `npm start` and confirm it serves /health.
+          npm start &
           SERVER_PID=$!
-          sleep 5
-          if ! kill -0 "$SERVER_PID" 2>/dev/null; then
-            echo "::error::Indexer process exited during startup smoke test."
-            wait "$SERVER_PID" || true
-            exit 1
-          fi
-          kill "$SERVER_PID" 2>/dev/null || true
-          wait "$SERVER_PID" 2>/dev/null || true
-          echo "Indexer started successfully."
+          trap 'kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true' EXIT
+
+          HEALTH_URL="http://127.0.0.1:${PORT}/health"
+          for i in $(seq 1 30); do
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              echo "::error::Indexer process exited during startup smoke test."
+              wait "$SERVER_PID" || true
+              exit 1
+            fi
+            if curl -fsS -o /dev/null "$HEALTH_URL"; then
+              echo "Indexer started successfully and /health returned 200."
+              exit 0
+            fi
+            sleep 1
+          done
+
+          echo "::error::Indexer did not respond on /health within 30s."
+          exit 1

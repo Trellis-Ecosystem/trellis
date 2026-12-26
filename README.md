@@ -473,7 +473,7 @@ Trellis is a monorepo with three layers:
 
 ### Contract Entrypoints
 
-The contract exposes 18 public entrypoints. CI (`scripts/check-readme-entrypoints.sh`) fails if a `pub fn` in `contracts/trellis_core/src/lib.rs` is missing from this table.
+The contract exposes 22 public entrypoints. CI (`scripts/check-readme-entrypoints.sh`) fails if a `pub fn` in `contracts/trellis_core/src/lib.rs` is missing from this table.
 
 | Function | Caller | Effect |
 |---|---|---|
@@ -494,8 +494,10 @@ The contract exposes 18 public entrypoints. CI (`scripts/check-readme-entrypoint
 | `get_milestone` | Anyone | Returns a single milestone's state, or none if the agreement or milestone does not exist (read-only) |
 | `extend_agreement_ttl` | Anyone (`caller` must sign) | Renews an agreement's ledger TTL to avoid archival; the signing `caller` is recorded in the event |
 | `set_milestone_deadline` | Payer | Sets an optional deadline (ledger timestamp) on a still-`Pending` milestone |
+| `clear_milestone_deadline` | Payer | Removes a milestone's stored deadline while the milestone is still `Pending` |
 | `get_milestone_deadline` | Anyone | Returns a milestone's deadline, if one is set (read-only) |
 | `expire_milestone` | Anyone | After the deadline, closes a stalled milestone: a never-funded `Pending` one becomes `Cancelled`, a `Funded` one becomes `Refunded` with the locked funds returned to the payer |
+| `version` | Anyone | Returns the deployed contract's crate version string (read-only) |
 
 <details>
 <summary>📣 <strong>Events</strong></summary>

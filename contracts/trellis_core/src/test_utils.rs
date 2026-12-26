@@ -136,7 +136,7 @@ pub fn milestones_from_amounts(env: &Env, amounts: &[i128]) -> Vec<Milestone> {
 /// that ordering is the only thing the two fixtures differ on besides the mint
 /// amount.
 ///
-/// Returns `(env, payer, payee, dispute_resolver, token_address, client)`.
+/// Returns `(env, admin, payer, payee, dispute_resolver, token_address, client)`.
 fn deploy(
     env: Env,
     mint_amount: i128,
@@ -146,8 +146,10 @@ fn deploy(
     Address,
     Address,
     Address,
+    Address,
     TrellisContractClient<'static>,
 ) {
+    let admin = Address::generate(&env);
     let payer = Address::generate(&env);
     let payee = Address::generate(&env);
     let dispute_resolver = Address::generate(&env);
@@ -160,11 +162,19 @@ fn deploy(
     let token_admin_client = token::StellarAssetClient::new(&env, &token_address);
     token_admin_client.mint(&payer, &mint_amount);
 
-    // Register the Trellis contract.
-    let contract_id = env.register(TrellisContract, ());
+    // Register the Trellis contract, passing the admin to the constructor.
+    let contract_id = env.register(TrellisContract, (admin.clone(),));
     let client = TrellisContractClient::new(&env, &contract_id);
 
-    (env, payer, payee, dispute_resolver, token_address, client)
+    (
+        env,
+        admin,
+        payer,
+        payee,
+        dispute_resolver,
+        token_address,
+        client,
+    )
 }
 
 /// Fixture used by `test_properties.rs` and `test_panic_boundaries.rs`.
@@ -175,6 +185,7 @@ fn deploy(
 /// because it mints a smaller balance and asserts absolute end balances.
 pub fn setup_mocked() -> (
     Env,
+    Address,
     Address,
     Address,
     Address,
@@ -212,7 +223,7 @@ mod approve_and_release_regressions {
     /// than pay out a second time.
     #[test]
     fn test_approve_on_completed_milestone_fails() {
-        let (env, payer, payee, _resolver, token_address, client) = setup_mocked();
+        let (env, _admin, payer, payee, _resolver, token_address, client) = setup_mocked();
         let id = agreement_id(&env, 1);
         let milestones = one_milestone(&env, 1_000);
 
@@ -237,7 +248,7 @@ mod approve_and_release_regressions {
     /// remaining amount rather than the full milestone amount again.
     #[test]
     fn test_approve_after_partial_release_pays_only_remainder() {
-        let (env, payer, payee, _resolver, token_address, client) = setup_mocked();
+        let (env, _admin, payer, payee, _resolver, token_address, client) = setup_mocked();
         let id = agreement_id(&env, 2);
         let milestones = one_milestone(&env, 1_000);
 
