@@ -21,6 +21,19 @@ function parsePositiveInt(name, fallback) {
   return value
 }
 
+// START_LEDGER is optional: when unset, ingestion starts from the RPC node's
+// oldestLedger, so only validate it when the operator provided a value.
+function parseOptionalPositiveInt(name) {
+  const raw = process.env[name]
+  if (raw === undefined || raw === '') return undefined
+  const value = Number(raw)
+  if (!Number.isInteger(value) || value <= 0) {
+    console.error(`[indexer] ${name} must be a positive integer when set, got "${raw}"`)
+    process.exit(1)
+  }
+  return value
+}
+
 const config = {
   rpcUrl: env('RPC_URL'),
   contractId: env('CONTRACT_ID'),
@@ -32,7 +45,7 @@ const config = {
   maxClientsPerIp: parsePositiveInt('MAX_SSE_CLIENTS_PER_IP', 10),
   maxBufferBytes: parsePositiveInt('MAX_SSE_BUFFER_BYTES', 1048576),
   maxLagLedgers: parsePositiveInt('MAX_LAG_LEDGERS', 100),
-  startLedger: process.env.START_LEDGER,
+  startLedger: parseOptionalPositiveInt('START_LEDGER'),
 }
 
 const store = new EventStore(config.dbPath)
