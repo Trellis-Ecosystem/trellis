@@ -8,70 +8,9 @@ const DEFAULT_MAX_BUFFER_BYTES = 1024 * 1024;
 const DEFAULT_MAX_LAG_LEDGERS = 100;
 const DEFAULT_POLL_INTERVAL_MS = 1000;
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 15000;
-const DEFAULT_MAX_LIMIT = 1000;
-const DEFAULT_LIMIT = 500;
-const AGREEMENT_ID_RE = /^[0-9a-f]{64}$/;
-// Matches the default POLL_INTERVAL_MS: new events can't show up faster than that.
-const CACHE_MAX_AGE_SECONDS = 5;
-
-/**
- * In-memory metrics registry rendered as Prometheus text format.
- * No external dependencies.
- */
-function createMetrics() {
-  const counters = new Map();
-  const gauges = new Map();
-  const histograms = new Map();
-
-  const metrics = {
-    inc(name, value = 1, labels = {}) {
-      const key = metricKey(name, labels);
-      counters.set(key, (counters.get(key) ?? 0) + value);
-    },
-    set(name, value, labels = {}) {
-      gauges.set(metricKey(name, labels), value);
-    },
-    observe(name, value, labels = {}) {
-      const key = metricKey(name, labels);
-      let h = histograms.get(key);
-      if (!h) {
-        h = { count: 0, sum: 0 };
-        histograms.set(key, h);
-      }
-      h.count += 1;
-      h.sum += value;
-    },
-    render() {
-      const lines = [];
-      for (const [key, value] of counters) {
-        lines.push(`${key} ${formatNumber(value)}`);
-      }
-      for (const [key, value] of gauges) {
-        lines.push(`${key} ${formatNumber(value)}`);
-      }
-      for (const [key, h] of histograms) {
-        lines.push(`${key}_count ${formatNumber(h.count)}`);
-        lines.push(`${key}_sum ${formatNumber(h.sum)}`);
-      }
-      return `${lines.join('\n')}\n`;
-    },
-  };
-  return metrics;
-}
-
-function metricKey(name, labels) {
-  const entries = Object.entries(labels ?? {});
-  if (entries.length === 0) return name;
-  const rendered = entries
-    .map(([k, v]) => `${k}="${String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`)
-    .join(',');
-  return `${name}{${rendered}}`;
-}
-
-function formatNumber(n) {
-  if (!Number.isFinite(n)) return '0';
-  return Number.isInteger(n) ? String(n) : String(n);
-}
+const DEFAULT_MAX_LIMIT = 200;
+const DEFAULT_LIMIT = 50;
+const DEFAULT_SNAPSHOT_LIMIT = 500;
 
 /**
  * Create the indexer HTTP server.
@@ -157,6 +96,7 @@ export function createIndexerServer({
       if (req.method === 'GET' && pathname === '/stream/events') {
         return handleStreamEvents(req, res, {
           store,
+          agreementId: url.searchParams.get('agreementId'),
           cursor: url.searchParams.get('cursor'),
           clients,
           clientsByIp,
@@ -379,6 +319,7 @@ function unregisterClient(clients, clientsByIp, ip, client) {
 function handleStreamEvents(req, res, opts) {
   const {
     store,
+    agreementId,
     cursor,
     clients,
     clientsByIp,
@@ -450,6 +391,20 @@ function handleStreamEvents(req, res, opts) {
     }
   };
 
+  const sendSnapshot = async () => {
+    if (closed || !agreementId || typeof store.eventsForAgreement !== 'function') return;
+    const rows = await store.eventsForAgreement(agreementId, {
+      limit: DEFAULT_SNAPSHOT_LIMIT + 1,
+    });
+    const truncated = rows.length > DEFAULT_SNAPSHOT_LIMIT;
+    const events = truncated ? rows.slice(0, DEFAULT_SNAPSHOT_LIMIT) : rows;
+    const nextCursor = truncated ? events[events.length - 1].ledger : null;
+    const payload = truncated
+      ? { events, truncated: true, nextCursor }
+      : { events, truncated: false, nextCursor: null };
+    write(`event: snapshot\ndata: ${JSON.stringify(payload)}\n\n`);
+  };
+
   const flush = async () => {
     if (closed) return;
     const startedAt = Date.now();
@@ -466,7 +421,9 @@ function handleStreamEvents(req, res, opts) {
     }
   };
 
-  flush().catch(() => cleanup());
+  sendSnapshot()
+    .then(() => flush())
+    .catch(() => cleanup());
 
   pollTimer = setInterval(() => {
     flush().catch(() => cleanup());
