@@ -15,6 +15,65 @@ const AGREEMENT_ID_RE = /^[0-9a-f]{64}$/;
 const CACHE_MAX_AGE_SECONDS = 5;
 
 /**
+ * In-memory metrics registry rendered as Prometheus text format.
+ * No external dependencies.
+ */
+function createMetrics() {
+  const counters = new Map();
+  const gauges = new Map();
+  const histograms = new Map();
+
+  const metrics = {
+    inc(name, value = 1, labels = {}) {
+      const key = metricKey(name, labels);
+      counters.set(key, (counters.get(key) ?? 0) + value);
+    },
+    set(name, value, labels = {}) {
+      gauges.set(metricKey(name, labels), value);
+    },
+    observe(name, value, labels = {}) {
+      const key = metricKey(name, labels);
+      let h = histograms.get(key);
+      if (!h) {
+        h = { count: 0, sum: 0 };
+        histograms.set(key, h);
+      }
+      h.count += 1;
+      h.sum += value;
+    },
+    render() {
+      const lines = [];
+      for (const [key, value] of counters) {
+        lines.push(`${key} ${formatNumber(value)}`);
+      }
+      for (const [key, value] of gauges) {
+        lines.push(`${key} ${formatNumber(value)}`);
+      }
+      for (const [key, h] of histograms) {
+        lines.push(`${key}_count ${formatNumber(h.count)}`);
+        lines.push(`${key}_sum ${formatNumber(h.sum)}`);
+      }
+      return `${lines.join('\n')}\n`;
+    },
+  };
+  return metrics;
+}
+
+function metricKey(name, labels) {
+  const entries = Object.entries(labels ?? {});
+  if (entries.length === 0) return name;
+  const rendered = entries
+    .map(([k, v]) => `${k}="${String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`)
+    .join(',');
+  return `${name}{${rendered}}`;
+}
+
+function formatNumber(n) {
+  if (!Number.isFinite(n)) return '0';
+  return Number.isInteger(n) ? String(n) : String(n);
+}
+
+/**
  * Create the indexer HTTP server.
  *
  * @param {object} deps
@@ -40,6 +99,7 @@ export function createIndexerServer({
 
   const clients = new Set();
   const clientsByIp = new Map();
+  const metrics = createMetrics();
 
   const server = http.createServer(async (req, res) => {
     applyCors(res, corsOrigin);
@@ -56,6 +116,10 @@ export function createIndexerServer({
 
       if (req.method === 'GET' && pathname === '/health') {
         return handleHealth(res, store, maxLagLedgers);
+      }
+
+      if (req.method === 'GET' && pathname === '/metrics') {
+        return handleMetrics(res, store, clients, metrics);
       }
 
       if (req.method === 'GET' && pathname === '/events') {
@@ -75,6 +139,21 @@ export function createIndexerServer({
         return sendCacheableJson(req, res, buildEtag(store), () => store.stats());
       }
 
+      if (req.method === 'GET' && pathname === '/agreements') {
+        const address = url.searchParams.get('address');
+        if (!address) {
+          return sendJson(res, 400, { error: 'address query parameter is required' });
+        }
+        if (!isValidStellarAddress(address)) {
+          return sendJson(res, 400, { error: 'invalid Stellar address' });
+        }
+        if (typeof store.agreementsForAddress !== 'function') {
+          return sendJson(res, 501, { error: 'agreements lookup not supported' });
+        }
+        const agreements = await store.agreementsForAddress(address);
+        return sendJson(res, 200, { address, agreements: agreements ?? [] });
+      }
+
       if (req.method === 'GET' && pathname === '/stream/events') {
         return handleStreamEvents(req, res, {
           store,
@@ -84,6 +163,7 @@ export function createIndexerServer({
           maxClients,
           maxClientsPerIp,
           maxBufferBytes,
+          metrics,
         });
       }
 
@@ -95,6 +175,7 @@ export function createIndexerServer({
           maxClients,
           maxClientsPerIp,
           maxBufferBytes,
+          metrics,
         });
       }
 
@@ -223,13 +304,45 @@ function computeLag(latestLedgerAt, maxLagLedgers) {
 }
 
 async function getStats(store) {
+  let stats = {};
   if (typeof store.getStats === 'function') {
-    return store.getStats();
+    stats = (await store.getStats()) ?? {};
+  } else if (typeof store.countEvents === 'function') {
+    stats = { events: await store.countEvents() };
   }
-  if (typeof store.countEvents === 'function') {
-    return { events: await store.countEvents() };
+
+  if (stats.totalLockedAmount === undefined && typeof store.getTotalLockedAmount === 'function') {
+    try {
+      stats = { ...stats, totalLockedAmount: await store.getTotalLockedAmount() };
+    } catch {
+      // ignore; totalLockedAmount is best-effort
+    }
   }
-  return {};
+  return stats;
+}
+
+async function handleMetrics(res, store, clients, metrics) {
+  let eventsStored = 0;
+  try {
+    if (typeof store.countEvents === 'function') {
+      eventsStored = await store.countEvents();
+    } else if (typeof store.getStats === 'function') {
+      const stats = await store.getStats();
+      eventsStored = stats?.events ?? 0;
+    }
+  } catch {
+    eventsStored = 0;
+  }
+
+  metrics.set('indexer_events_stored', eventsStored);
+  metrics.set('indexer_sse_clients_connected', clients.size);
+
+  const body = metrics.render();
+  res.writeHead(200, {
+    'content-type': 'text/plain; version=0.0.4; charset=utf-8',
+    'content-length': Buffer.byteLength(body),
+  });
+  res.end(body);
 }
 
 function getClientIp(req) {
@@ -272,6 +385,7 @@ function handleStreamEvents(req, res, opts) {
     maxClients,
     maxClientsPerIp,
     maxBufferBytes,
+    metrics,
   } = opts;
 
   const ip = getClientIp(req);
@@ -338,12 +452,17 @@ function handleStreamEvents(req, res, opts) {
 
   const flush = async () => {
     if (closed) return;
-    const events = await store.listEvents({ cursor: lastId, limit: 100 });
-    for (const event of events) {
-      if (closed) return;
-      if (!write(`id: ${event.id}\n`)) return;
-      if (!write(`data: ${JSON.stringify(event)}\n\n`)) return;
-      lastId = event.id;
+    const startedAt = Date.now();
+    try {
+      const events = await store.listEvents({ cursor: lastId, limit: 100 });
+      for (const event of events) {
+        if (closed) return;
+        if (!write(`id: ${event.id}\n`)) return;
+        if (!write(`data: ${JSON.stringify(event)}\n\n`)) return;
+        lastId = event.id;
+      }
+    } finally {
+      metrics?.observe('indexer_poll_latency_ms', Date.now() - startedAt);
     }
   };
 
@@ -366,6 +485,7 @@ function handleStreamStats(req, res, opts) {
     maxClients,
     maxClientsPerIp,
     maxBufferBytes,
+    metrics,
   } = opts;
 
   const ip = getClientIp(req);
@@ -430,8 +550,13 @@ function handleStreamStats(req, res, opts) {
 
   const flush = async () => {
     if (closed) return;
-    const stats = await getStats(store);
-    write(`data: ${JSON.stringify(stats)}\n\n`);
+    const startedAt = Date.now();
+    try {
+      const stats = await getStats(store);
+      write(`data: ${JSON.stringify(stats)}\n\n`);
+    } finally {
+      metrics?.observe('indexer_poll_latency_ms', Date.now() - startedAt);
+    }
   };
 
   flush().catch(() => cleanup());

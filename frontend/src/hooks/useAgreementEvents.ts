@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { xdr } from '@stellar/stellar-sdk'
+import { scValToNative, xdr } from '@stellar/stellar-sdk'
 import { CONTRACT_ID, RPC_URL, getIndexerUrl } from '../lib/config'
 import { hexToBytes } from '../lib/format'
 import { fetchIndexedEvents, openIndexerStream } from '../lib/indexer'
@@ -44,11 +44,15 @@ export const EVENT_TYPE_MAP: Record<string, string> = {
   trls_ttle: 'ttl_extended',
   trls_ddln: 'deadline_set',
   trls_expd: 'expired',
+  trls_dcln: 'declined',
+  trls_rrot: 'resolver_rotated',
 }
 
 const BASE_POLL_INTERVAL_MS = 10_000 // Base poll interval: 10 seconds
 const MAX_POLL_INTERVAL_MS = 60_000  // Cap backoff at 60 seconds
 const FETCH_TIMEOUT_MS = 30_000     // Per-request timeout: 30 seconds
+const EVENTS_PAGE_LIMIT = 100       // Events requested per getEvents page
+const MAX_EVENT_PAGES = 50          // Safety limit on cursor pagination
 
 /**
  * Fetch and parse contract events for a specific agreement.
@@ -95,46 +99,68 @@ export function useAgreementEvents(agreementId: string | null) {
 
         const startLedger = await getRecentStartLedger(mergedSignal)
 
-        const body = {
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'getEvents',
-          params: {
-            startLedger,
-            filters: [
-              {
-                type: 'contract',
-                contractIds: [CONTRACT_ID],
-                topics: [['*', idTopic]],
-              },
-            ],
-            pagination: { limit: 100 },
-          },
+        const rawEvents: unknown[] = []
+        let cursor: string | undefined
+        let pages = 0
+
+        // Follow the cursor returned by getEvents until there are no more
+        // pages (or the safety limit is reached).
+        while (pages < MAX_EVENT_PAGES) {
+          if (mergedSignal.aborted) break
+          pages += 1
+
+          const pagination: Record<string, unknown> = { limit: EVENTS_PAGE_LIMIT }
+          if (cursor) {
+            pagination.cursor = cursor
+          }
+
+          const body = {
+            jsonrpc: '2.0',
+            id: pages,
+            method: 'getEvents',
+            params: {
+              ...(cursor ? {} : { startLedger }),
+              filters: [
+                {
+                  type: 'contract',
+                  contractIds: [CONTRACT_ID],
+                  topics: [['*', idTopic]],
+                },
+              ],
+              pagination,
+            },
+          }
+
+          const response = await fetch(RPC_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            signal: mergedSignal,
+          })
+
+          if (!response.ok) {
+            throw new Error(`RPC HTTP ${response.status}`)
+          }
+
+          const json = await response.json()
+
+          if (json.error) {
+            throw new Error(json.error.message)
+          }
+
+          const pageEvents: unknown[] = json.result?.events || []
+          rawEvents.push(...pageEvents)
+
+          const nextCursor = json.result?.cursor
+          if (!nextCursor || typeof nextCursor !== 'string' || nextCursor === cursor) break
+          cursor = nextCursor
         }
 
-        const response = await fetch(RPC_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-          signal: mergedSignal,
-        })
-
-        if (!response.ok) {
-          throw new Error(`RPC HTTP ${response.status}`)
-        }
-
-        const json = await response.json()
-
-        if (json.error) {
-          throw new Error(json.error.message)
-        }
-
-        const rawEvents: unknown[] = json.result?.events || []
         const parsed = toAgreementEvents(rawEvents, agreementId)
 
         if (signal.aborted) return
 
-        setEvents(parsed)
+        setEvents((prev) => mergeEvents(prev, parsed))
         setIsLoading(false)
         failureCount.current = 0
       } catch (err) {

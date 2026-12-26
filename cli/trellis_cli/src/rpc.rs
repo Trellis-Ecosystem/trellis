@@ -1641,23 +1641,27 @@ impl RpcClient {
         // Exponential backoff: 1 s → 2 s → 4 s → 8 s (capped at index 3).
         const BACKOFF_MS: [u64; 4] = [1_000, 2_000, 4_000, 8_000];
 
+        // `--quiet` hides everything, including the `-v` / `-vv` traces (#907).
+        let verbose = if quiet { 0 } else { verbose };
+
         let total_attempts = max_retries.saturating_add(1);
         let mut attempt = 0u32;
         loop {
             if verbose >= 2 {
                 // `preview` reuses `build_cmd_args`, so a raw secret seed is
-                // already redacted here (#240).
+                // already redacted here (#240). Route through the sanitizer
+                // again so no secret can ever reach stderr (#907).
                 eprintln!(
                     "[trellis] attempt {}/{total_attempts}: {}",
                     attempt + 1,
-                    Self::preview(config, fn_name, args)
+                    sanitize_secrets(&Self::preview(config, fn_name, args), config)
                 );
             }
 
             let started = std::time::Instant::now();
             let out = Self::invoke_once(config, fn_name, args);
             for line in attempt_trace(verbose, attempt + 1, total_attempts, &out, started.elapsed()) {
-                eprintln!("{line}");
+                eprintln!("{}", sanitize_secrets(&line, config));
             }
 
             if out.success {
@@ -3629,6 +3633,20 @@ mod tests {
 
     // --- #488: --verbose attempt tracing ---
 
+    /// Scrub any secret material (raw seed, RPC URL credentials) out of a
+    /// trace line before it is written to stderr (#907).
+    fn sanitize_secrets(line: &str, config: &Config) -> String {
+        let mut out = line.to_string();
+        if crate::config::is_secret_seed(&config.source_key) {
+            out = out.replace(&config.source_key, "<redacted>");
+        }
+        let redacted_url = crate::config::redact_url(&config.rpc_url);
+        if redacted_url != config.rpc_url {
+            out = out.replace(&config.rpc_url, &redacted_url);
+        }
+        out
+    }
+
     fn finished(success: bool, exit_code: Option<i32>, stderr: &str) -> InvokeOutput {
         InvokeOutput {
             stdout: String::new(),
@@ -3679,6 +3697,20 @@ mod tests {
         let line = RpcClient::preview(&cfg_with_source(&seed), "lock_funds", &[]);
         assert!(!line.contains(&seed), "verbose trace leaked the seed: {line}");
         assert!(line.contains("<redacted>"));
+    }
+
+    #[test]
+    fn sanitize_secrets_scrubs_seed_and_url_credentials() {
+        let seed = a_seed();
+        let mut cfg = cfg_with_source(&seed);
+        cfg.rpc_url = "https://user:pass@rpc.example.com/".to_string();
+
+        let raw = format!("cmd: STELLAR_SECRET_KEY={seed} url={}", cfg.rpc_url);
+        let clean = sanitize_secrets(&raw, &cfg);
+
+        assert!(!clean.contains(&seed), "seed leaked: {clean}");
+        assert!(!clean.contains("pass"), "url credentials leaked: {clean}");
+        assert!(clean.contains("<redacted>"));
     }
 
     // --- #475: native transaction signing ---

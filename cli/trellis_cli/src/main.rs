@@ -316,6 +316,7 @@ fn output_opts(cli: &Cli) -> OutputOpts {
         format,
         quiet: cli.quiet,
         dry_run: cli.dry_run,
+        verbose: cli.verbose,
     }
 }
 
