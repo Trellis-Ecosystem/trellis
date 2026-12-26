@@ -5,6 +5,11 @@ import MilestoneAmount from './MilestoneAmount'
 import CopyButton from './CopyButton'
 import ProofLink from './ProofLink'
 import { useRotateResolver } from '../hooks/useMilestoneActions'
+import { useContractInvoke } from '../hooks/useContractInvoke'
+import { useWallet } from '../context/WalletContext'
+import { useToastActions } from '../hooks/useToast'
+import { truncateAgreementId } from '../lib/format'
+import { buildBatchLockFundsArgs, getPendingMilestoneIds } from '../lib/fundAll'
 import type { Agreement } from '../lib/soroban'
 
 interface AgreementDetailProps {
@@ -15,9 +20,16 @@ interface AgreementDetailProps {
 }
 
 export default function AgreementDetail({ agreement, onUpdate, totalAmount }: AgreementDetailProps) {
+  const wallet = useWallet()
+  const toast = useToastActions()
+  const { invoke: invokeContract, status: batchStatus, error: batchError, txHash: batchTxHash } = useContractInvoke()
   const [showRotateResolver, setShowRotateResolver] = useState(false)
+  const [showFundAllConfirm, setShowFundAllConfirm] = useState(false)
   const [newResolver, setNewResolver] = useState('')
   const { rotateResolver, loading: rotating, error: rotateError, reset: resetRotate } = useRotateResolver()
+
+  const pendingMilestoneIds = getPendingMilestoneIds(agreement)
+  const batchLoading = batchStatus === 'building' || batchStatus === 'signing' || batchStatus === 'submitting'
 
   const handleRotateResolver = async () => {
     const trimmed = newResolver.trim()
@@ -34,6 +46,20 @@ export default function AgreementDetail({ agreement, onUpdate, totalAmount }: Ag
     setShowRotateResolver(false)
     setNewResolver('')
     resetRotate()
+  }
+
+  const handleFundAll = async () => {
+    if (!wallet.publicKey || pendingMilestoneIds.length === 0) return
+
+    try {
+      const args = buildBatchLockFundsArgs(agreement.agreement_id, pendingMilestoneIds)
+      await invokeContract('batch_lock_funds', args, wallet.publicKey)
+      toast.success({ title: 'All pending milestones funded' })
+      setShowFundAllConfirm(false)
+      onUpdate?.()
+    } catch (error) {
+      toast.error({ title: 'Fund all failed', message: error instanceof Error ? error.message : 'Unknown error' })
+    }
   }
 
   return (
@@ -144,13 +170,58 @@ export default function AgreementDetail({ agreement, onUpdate, totalAmount }: Ag
       <div className="rounded-xl border border-navy-700 dark:border-navy-700 light:border-gray-200 bg-navy-800/60 dark:bg-navy-800/60 light:bg-gray-50 overflow-hidden">
         <div className="p-6 border-b border-navy-700 dark:border-navy-700 light:border-gray-200 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-xl font-semibold text-white dark:text-white light:text-gray-900">Milestones</h2>
-          {totalAmount != null && (
-            <p className="text-sm text-gray-400 dark:text-gray-400 light:text-gray-600" data-testid="agreement-total-amount">
-              Total{' '}
-              <span className="font-mono text-white dark:text-white light:text-gray-900">{totalAmount}</span>
-            </p>
-          )}
+          <div className="flex items-center gap-3">
+            {wallet.publicKey === agreement.payer && pendingMilestoneIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowFundAllConfirm(true)}
+                disabled={batchLoading || !wallet.connected}
+                className="px-3 py-1.5 rounded text-sm font-semibold bg-cyan-600 hover:bg-cyan-500 text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                data-testid="fund-all-pending-button"
+              >
+                Fund all pending ({pendingMilestoneIds.length})
+              </button>
+            )}
+            {totalAmount != null && (
+              <p className="text-sm text-gray-400 dark:text-gray-400 light:text-gray-600" data-testid="agreement-total-amount">
+                Total{' '}
+                <span className="font-mono text-white dark:text-white light:text-gray-900">{totalAmount}</span>
+              </p>
+            )}
+          </div>
         </div>
+
+        {showFundAllConfirm && (
+          <div className="mx-6 mt-4 rounded-lg border border-yellow-500/50 bg-navy-700/60 p-3" data-testid="fund-all-confirmation">
+            <p className="mb-2 text-sm text-gray-300 dark:text-gray-300 light:text-gray-700">
+              Fund all {pendingMilestoneIds.length} pending milestones in one transaction?
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => void handleFundAll()}
+                disabled={batchLoading}
+                className="px-3 py-1 rounded bg-cyan-500 text-xs font-semibold text-white disabled:opacity-50"
+              >
+                {batchLoading ? 'Processing…' : 'Confirm'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowFundAllConfirm(false)}
+                disabled={batchLoading}
+                className="px-3 py-1 rounded bg-gray-600 text-xs font-semibold text-white disabled:opacity-50"
+              >
+                Cancel
+              </button>
+            </div>
+            {batchStatus === 'error' && batchError && (
+              <p className="mt-2 text-sm text-red-400" role="alert">{batchError}</p>
+            )}
+            {batchStatus === 'success' && batchTxHash && (
+              <p className="mt-2 text-sm text-emerald-400">Transaction confirmed.</p>
+            )}
+          </div>
+        )}
 
         <div className="overflow-x-auto">
           <table className="w-full">
