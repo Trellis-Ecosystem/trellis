@@ -1,6 +1,7 @@
 import { EventStore } from './store.js'
 import { Ingester } from './ingest.js'
 import { createIndexerServer } from './server.js'
+import { createMetrics } from './metrics.js'
 
 function env(name, fallback) {
   const value = process.env[name]
@@ -20,6 +21,19 @@ function parsePositiveInt(name, fallback) {
   return value
 }
 
+// START_LEDGER is optional: when unset, ingestion starts from the RPC node's
+// oldestLedger, so only validate it when the operator provided a value.
+function parseOptionalPositiveInt(name) {
+  const raw = process.env[name]
+  if (raw === undefined || raw === '') return undefined
+  const value = Number(raw)
+  if (!Number.isInteger(value) || value <= 0) {
+    console.error(`[indexer] ${name} must be a positive integer when set, got "${raw}"`)
+    process.exit(1)
+  }
+  return value
+}
+
 const config = {
   rpcUrl: env('RPC_URL'),
   contractId: env('CONTRACT_ID'),
@@ -31,7 +45,7 @@ const config = {
   maxClientsPerIp: parsePositiveInt('MAX_SSE_CLIENTS_PER_IP', 10),
   maxBufferBytes: parsePositiveInt('MAX_SSE_BUFFER_BYTES', 1048576),
   maxLagLedgers: parsePositiveInt('MAX_LAG_LEDGERS', 100),
-  startLedger: process.env.START_LEDGER,
+  startLedger: parseOptionalPositiveInt('START_LEDGER'),
 }
 
 const store = new EventStore(config.dbPath)
@@ -51,17 +65,21 @@ if (config.startLedger && !store.getMeta('cursor')) {
   store.setMeta('start_ledger', config.startLedger)
 }
 
+const metrics = createMetrics()
+
 const ingester = new Ingester({
   store,
   rpcUrl: config.rpcUrl,
   contractId: config.contractId,
   pollIntervalMs: config.pollIntervalMs,
+  metrics,
 })
 ingester.on('gap', (gap) => console.warn('[indexer] retention gap detected:', gap))
 
 const server = createIndexerServer({
   store,
   ingester,
+  metrics,
   corsOrigin: config.corsOrigin,
   maxClients: config.maxClients,
   maxClientsPerIp: config.maxClientsPerIp,

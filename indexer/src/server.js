@@ -38,6 +38,7 @@ export function createIndexerServer({
 
   const clients = new Set();
   const clientsByIp = new Map();
+  const metrics = createMetrics();
 
   const server = http.createServer(async (req, res) => {
     applyCors(res, corsOrigin);
@@ -56,17 +57,40 @@ export function createIndexerServer({
         return handleHealth(res, store, maxLagLedgers);
       }
 
+      if (req.method === 'GET' && pathname === '/metrics') {
+        return handleMetrics(res, store, clients, metrics);
+      }
+
       if (req.method === 'GET' && pathname === '/events') {
-        const cursor = url.searchParams.get('cursor');
+        const agreementId = parseAgreementId(url.searchParams.get('agreementId'));
+        if (!agreementId) {
+          return sendJson(res, 400, { error: 'agreementId must be 64 hex characters' });
+        }
         const limit = parseLimit(url.searchParams.get('limit'));
-        const events = await store.listEvents({ cursor, limit });
-        const nextCursor = events.length === limit ? events[events.length - 1].id : null;
-        return sendJson(res, 200, { events, nextCursor });
+        const beforeLedger = parseBeforeLedger(url.searchParams.get('beforeLedger'));
+        const etag = buildEtag(store, agreementId, limit, beforeLedger ?? 0);
+        return sendCacheableJson(req, res, etag, () => ({
+          events: store.eventsForAgreement(agreementId, { limit, beforeLedger }),
+        }));
       }
 
       if (req.method === 'GET' && pathname === '/stats') {
-        const stats = await getStats(store);
-        return sendJson(res, 200, stats);
+        return sendCacheableJson(req, res, buildEtag(store), () => store.stats());
+      }
+
+      if (req.method === 'GET' && pathname === '/agreements') {
+        const address = url.searchParams.get('address');
+        if (!address) {
+          return sendJson(res, 400, { error: 'address query parameter is required' });
+        }
+        if (!isValidStellarAddress(address)) {
+          return sendJson(res, 400, { error: 'invalid Stellar address' });
+        }
+        if (typeof store.agreementsForAddress !== 'function') {
+          return sendJson(res, 501, { error: 'agreements lookup not supported' });
+        }
+        const agreements = await store.agreementsForAddress(address);
+        return sendJson(res, 200, { address, agreements: agreements ?? [] });
       }
 
       if (req.method === 'GET' && pathname === '/stream/events') {
@@ -79,6 +103,7 @@ export function createIndexerServer({
           maxClients,
           maxClientsPerIp,
           maxBufferBytes,
+          metrics,
         });
       }
 
@@ -90,6 +115,7 @@ export function createIndexerServer({
           maxClients,
           maxClientsPerIp,
           maxBufferBytes,
+          metrics,
         });
       }
 
@@ -116,7 +142,18 @@ export const createServer = createIndexerServer;
 function applyCors(res, corsOrigin) {
   res.setHeader('access-control-allow-origin', corsOrigin);
   res.setHeader('access-control-allow-methods', 'GET, OPTIONS');
-  res.setHeader('access-control-allow-headers', 'content-type');
+  res.setHeader('access-control-allow-headers', 'content-type, if-none-match');
+  res.setHeader('access-control-expose-headers', 'etag');
+}
+
+function parseAgreementId(raw) {
+  const id = (raw ?? '').toLowerCase();
+  return AGREEMENT_ID_RE.test(id) ? id : null;
+}
+
+function parseBeforeLedger(raw) {
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n > 0 ? n : undefined;
 }
 
 function parseLimit(raw) {
@@ -125,13 +162,48 @@ function parseLimit(raw) {
   return Math.min(n, DEFAULT_MAX_LIMIT);
 }
 
-function sendJson(res, status, payload) {
+function sendJson(res, status, payload, headers = {}) {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
     'content-type': 'application/json',
     'content-length': Buffer.byteLength(body),
+    ...headers,
   });
   res.end(body);
+}
+
+/**
+ * Weak ETag for a response built from the store. It changes whenever an event is
+ * stored. The ledger alone is not enough: a ledger's events can be split across
+ * two ingest pages, so the last row stored is part of the tag too.
+ */
+function buildEtag(store, ...queryKey) {
+  const { ledger, row } = store.revision();
+  return `W/"${[ledger, row, ...queryKey].join('-')}"`;
+}
+
+/** True when `If-None-Match` lists `etag`, using the weak comparison GET requires. */
+function matchesEtag(header, etag) {
+  if (!header) return false;
+  const opaque = (tag) => tag.trim().replace(/^W\//, '');
+  return header.split(',').some((tag) => tag.trim() === '*' || opaque(tag) === opaque(etag));
+}
+
+/**
+ * Sends a cacheable 200, or an empty 304 when the client already has this
+ * version. `getPayload` only runs for a 200, so a 304 skips the main query.
+ */
+function sendCacheableJson(req, res, etag, getPayload) {
+  const headers = {
+    'cache-control': `public, max-age=${CACHE_MAX_AGE_SECONDS}`,
+    etag,
+  };
+  if (matchesEtag(req.headers['if-none-match'], etag)) {
+    res.writeHead(304, headers);
+    res.end();
+    return;
+  }
+  sendJson(res, 200, getPayload(), headers);
 }
 
 async function handleHealth(res, store, maxLagLedgers) {
@@ -172,13 +244,45 @@ function computeLag(latestLedgerAt, maxLagLedgers) {
 }
 
 async function getStats(store) {
+  let stats = {};
   if (typeof store.getStats === 'function') {
-    return store.getStats();
+    stats = (await store.getStats()) ?? {};
+  } else if (typeof store.countEvents === 'function') {
+    stats = { events: await store.countEvents() };
   }
-  if (typeof store.countEvents === 'function') {
-    return { events: await store.countEvents() };
+
+  if (stats.totalLockedAmount === undefined && typeof store.getTotalLockedAmount === 'function') {
+    try {
+      stats = { ...stats, totalLockedAmount: await store.getTotalLockedAmount() };
+    } catch {
+      // ignore; totalLockedAmount is best-effort
+    }
   }
-  return {};
+  return stats;
+}
+
+async function handleMetrics(res, store, clients, metrics) {
+  let eventsStored = 0;
+  try {
+    if (typeof store.countEvents === 'function') {
+      eventsStored = await store.countEvents();
+    } else if (typeof store.getStats === 'function') {
+      const stats = await store.getStats();
+      eventsStored = stats?.events ?? 0;
+    }
+  } catch {
+    eventsStored = 0;
+  }
+
+  metrics.set('indexer_events_stored', eventsStored);
+  metrics.set('indexer_sse_clients_connected', clients.size);
+
+  const body = metrics.render();
+  res.writeHead(200, {
+    'content-type': 'text/plain; version=0.0.4; charset=utf-8',
+    'content-length': Buffer.byteLength(body),
+  });
+  res.end(body);
 }
 
 function getClientIp(req) {
@@ -222,6 +326,7 @@ function handleStreamEvents(req, res, opts) {
     maxClients,
     maxClientsPerIp,
     maxBufferBytes,
+    metrics,
   } = opts;
 
   const ip = getClientIp(req);
@@ -302,12 +407,17 @@ function handleStreamEvents(req, res, opts) {
 
   const flush = async () => {
     if (closed) return;
-    const events = await store.listEvents({ cursor: lastId, limit: 100 });
-    for (const event of events) {
-      if (closed) return;
-      if (!write(`id: ${event.id}\n`)) return;
-      if (!write(`data: ${JSON.stringify(event)}\n\n`)) return;
-      lastId = event.id;
+    const startedAt = Date.now();
+    try {
+      const events = await store.listEvents({ cursor: lastId, limit: 100 });
+      for (const event of events) {
+        if (closed) return;
+        if (!write(`id: ${event.id}\n`)) return;
+        if (!write(`data: ${JSON.stringify(event)}\n\n`)) return;
+        lastId = event.id;
+      }
+    } finally {
+      metrics?.observe('indexer_poll_latency_ms', Date.now() - startedAt);
     }
   };
 
@@ -332,6 +442,7 @@ function handleStreamStats(req, res, opts) {
     maxClients,
     maxClientsPerIp,
     maxBufferBytes,
+    metrics,
   } = opts;
 
   const ip = getClientIp(req);
@@ -396,8 +507,13 @@ function handleStreamStats(req, res, opts) {
 
   const flush = async () => {
     if (closed) return;
-    const stats = await getStats(store);
-    write(`data: ${JSON.stringify(stats)}\n\n`);
+    const startedAt = Date.now();
+    try {
+      const stats = await getStats(store);
+      write(`data: ${JSON.stringify(stats)}\n\n`);
+    } finally {
+      metrics?.observe('indexer_poll_latency_ms', Date.now() - startedAt);
+    }
   };
 
   flush().catch(() => cleanup());

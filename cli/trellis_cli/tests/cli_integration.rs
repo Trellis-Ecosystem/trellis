@@ -177,6 +177,347 @@ fn test_quiet_mode_suppresses_non_result_output() {
 }
 
 // ---------------------------------------------------------------------------
+// Milestone deadline / expire tests (#809)
+// ---------------------------------------------------------------------------
+
+const VALID_AGREEMENT_ID: &str =
+    "0000000000000000000000000000000000000000000000000000000000000001";
+const VALID_CALLER: &str = "GBCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVWX";
+
+#[test]
+fn test_deadline_set_valid_args_dry_run() {
+    let output = trellis_cmd()
+        .args([
+            "deadline",
+            "set",
+            "--agreement-id",
+            VALID_AGREEMENT_ID,
+            "--milestone-id",
+            "0",
+            "--deadline",
+            "4102444800",
+            "--yes",
+            "--dry-run",
+        ])
+        .output()
+        .expect("failed to execute trellis");
+
+    assert!(
+        output.status.success(),
+        "deadline set with valid args should succeed (dry-run)\nstderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn test_deadline_set_accepts_rfc3339_deadline() {
+    let output = trellis_cmd()
+        .args([
+            "deadline",
+            "set",
+            "--agreement-id",
+            VALID_AGREEMENT_ID,
+            "--milestone-id",
+            "1",
+            "--deadline",
+            "2100-01-01T00:00:00Z",
+            "--yes",
+            "--dry-run",
+        ])
+        .output()
+        .expect("failed to execute trellis");
+
+    assert!(
+        output.status.success(),
+        "deadline set should accept an RFC 3339 deadline (dry-run)\nstderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn test_deadline_set_rejects_invalid_deadline() {
+    let output = trellis_cmd()
+        .args([
+            "deadline",
+            "set",
+            "--agreement-id",
+            VALID_AGREEMENT_ID,
+            "--milestone-id",
+            "0",
+            "--deadline",
+            "not-a-timestamp",
+            "--yes",
+            "--dry-run",
+        ])
+        .output()
+        .expect("failed to execute trellis");
+
+    assert!(
+        !output.status.success(),
+        "deadline set with an unparseable deadline should fail"
+    );
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("deadline"),
+        "error should mention the invalid deadline\nstderr: {}",
+        stderr
+    );
+}
+
+#[test]
+fn test_deadline_set_rejects_past_deadline() {
+    let output = trellis_cmd()
+        .args([
+            "deadline",
+            "set",
+            "--agreement-id",
+            VALID_AGREEMENT_ID,
+            "--milestone-id",
+            "0",
+            "--deadline",
+            "1",
+            "--yes",
+            "--dry-run",
+        ])
+        .output()
+        .expect("failed to execute trellis");
+
+    assert!(
+        !output.status.success(),
+        "deadline set with a past deadline should fail"
+    );
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("future") || stderr.contains("deadline"),
+        "error should mention the deadline must be in the future\nstderr: {}",
+        stderr
+    );
+}
+
+#[test]
+fn test_deadline_set_rejects_invalid_agreement_id() {
+    let output = trellis_cmd()
+        .args([
+            "deadline",
+            "set",
+            "--agreement-id",
+            "not-valid-hex",
+            "--milestone-id",
+            "0",
+            "--deadline",
+            "4102444800",
+            "--yes",
+            "--dry-run",
+        ])
+        .output()
+        .expect("failed to execute trellis");
+
+    assert!(
+        !output.status.success(),
+        "deadline set with an invalid agreement id should fail"
+    );
+}
+
+#[test]
+fn test_deadline_set_requires_milestone_id() {
+    let output = trellis_cmd()
+        .args([
+            "deadline",
+            "set",
+            "--agreement-id",
+            VALID_AGREEMENT_ID,
+            "--deadline",
+            "4102444800",
+            "--yes",
+            "--dry-run",
+        ])
+        .output()
+        .expect("failed to execute trellis");
+
+    assert!(
+        !output.status.success(),
+        "deadline set without --milestone-id should fail"
+    );
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("milestone-id") || stderr.contains("required"),
+        "error should mention the missing milestone-id\nstderr: {}",
+        stderr
+    );
+}
+
+#[test]
+fn test_deadline_get_valid_args_dry_run() {
+    let output = trellis_cmd()
+        .args([
+            "deadline",
+            "get",
+            "--agreement-id",
+            VALID_AGREEMENT_ID,
+            "--milestone-id",
+            "0",
+            "--dry-run",
+        ])
+        .output()
+        .expect("failed to execute trellis");
+
+    assert!(
+        output.status.success(),
+        "deadline get with valid args should succeed (dry-run)\nstderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn test_deadline_get_rejects_invalid_agreement_id() {
+    let output = trellis_cmd()
+        .args([
+            "deadline",
+            "get",
+            "--agreement-id",
+            "not-valid-hex",
+            "--milestone-id",
+            "0",
+            "--dry-run",
+        ])
+        .output()
+        .expect("failed to execute trellis");
+
+    assert!(
+        !output.status.success(),
+        "deadline get with an invalid agreement id should fail"
+    );
+}
+
+#[test]
+fn test_deadline_get_requires_agreement_id() {
+    let output = trellis_cmd()
+        .args(["deadline", "get", "--milestone-id", "0", "--dry-run"])
+        .output()
+        .expect("failed to execute trellis");
+
+    assert!(
+        !output.status.success(),
+        "deadline get without --agreement-id should fail"
+    );
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("agreement-id") || stderr.contains("required"),
+        "error should mention the missing agreement-id\nstderr: {}",
+        stderr
+    );
+}
+
+#[test]
+fn test_expire_valid_args_dry_run() {
+    let output = trellis_cmd()
+        .args([
+            "expire",
+            "--agreement-id",
+            VALID_AGREEMENT_ID,
+            "--milestone-id",
+            "0",
+            "--caller",
+            VALID_CALLER,
+            "--yes",
+            "--dry-run",
+        ])
+        .output()
+        .expect("failed to execute trellis");
+
+    assert!(
+        output.status.success(),
+        "expire with valid args should succeed (dry-run)\nstderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn test_expire_rejects_invalid_caller() {
+    let output = trellis_cmd()
+        .args([
+            "expire",
+            "--agreement-id",
+            VALID_AGREEMENT_ID,
+            "--milestone-id",
+            "0",
+            "--caller",
+            "not-an-address",
+            "--yes",
+            "--dry-run",
+        ])
+        .output()
+        .expect("failed to execute trellis");
+
+    assert!(
+        !output.status.success(),
+        "expire with an invalid caller should fail"
+    );
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("caller"),
+        "error should mention the invalid caller\nstderr: {}",
+        stderr
+    );
+}
+
+#[test]
+fn test_expire_rejects_invalid_agreement_id() {
+    let output = trellis_cmd()
+        .args([
+            "expire",
+            "--agreement-id",
+            "not-valid-hex",
+            "--milestone-id",
+            "0",
+            "--caller",
+            VALID_CALLER,
+            "--yes",
+            "--dry-run",
+        ])
+        .output()
+        .expect("failed to execute trellis");
+
+    assert!(
+        !output.status.success(),
+        "expire with an invalid agreement id should fail"
+    );
+}
+
+#[test]
+fn test_expire_requires_caller() {
+    let output = trellis_cmd()
+        .args([
+            "expire",
+            "--agreement-id",
+            VALID_AGREEMENT_ID,
+            "--milestone-id",
+            "0",
+            "--yes",
+            "--dry-run",
+        ])
+        .output()
+        .expect("failed to execute trellis");
+
+    assert!(
+        !output.status.success(),
+        "expire without --caller should fail"
+    );
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("caller") || stderr.contains("required"),
+        "error should mention the missing caller\nstderr: {}",
+        stderr
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Error path tests
 // ---------------------------------------------------------------------------
 
@@ -1015,4 +1356,111 @@ fn test_init_runs_against_mock() {
         "init should succeed against the mock\nstderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+// ---------------------------------------------------------------------------
+// #907: -v / -vv trace output
+// ---------------------------------------------------------------------------
+
+/// The source key configured for the mock runs; it must never be echoed.
+fn test_source_key() -> String {
+    "SBCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVWX".to_string()
+}
+
+#[test]
+fn test_verbose_flag_prints_attempt_trace_to_stderr() {
+    let output = trellis_cmd()
+        .args([
+            "-v",
+            "status",
+            "--agreement-id",
+            "0000000000000000000000000000000000000000000000000000000000000001",
+        ])
+        .output()
+        .expect("failed to execute trellis");
+
+    assert!(
+        output.status.success(),
+        "status -v should succeed\nstderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("attempt") || stderr.contains("Attempt"),
+        "-v should print attempt trace lines to stderr\nstderr: {stderr}"
+    );
+    assert!(
+        !stderr.contains(&test_source_key()),
+        "secret key must never appear in trace output\nstderr: {stderr}"
+    );
+}
+
+#[test]
+fn test_very_verbose_flag_adds_command_and_timing() {
+    let output = trellis_cmd()
+        .args([
+            "-vv",
+            "status",
+            "--agreement-id",
+            "0000000000000000000000000000000000000000000000000000000000000001",
+        ])
+        .output()
+        .expect("failed to execute trellis");
+
+    assert!(
+        output.status.success(),
+        "status -vv should succeed\nstderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("attempt") || stderr.contains("Attempt"),
+        "-vv should still print attempt trace lines\nstderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("stellar") || stderr.contains("command"),
+        "-vv should print the command being run\nstderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("ms") || stderr.contains("elapsed") || stderr.contains("took"),
+        "-vv should print timing information\nstderr: {stderr}"
+    );
+    assert!(
+        !stderr.contains(&test_source_key()),
+        "secret key must never appear in trace output\nstderr: {stderr}"
+    );
+}
+
+#[test]
+fn test_quiet_suppresses_trace_even_with_verbose_flags() {
+    for flag in ["-v", "-vv"] {
+        let output = trellis_cmd()
+            .args([
+                flag,
+                "--quiet",
+                "status",
+                "--agreement-id",
+                "0000000000000000000000000000000000000000000000000000000000000001",
+            ])
+            .output()
+            .expect("failed to execute trellis");
+
+        assert!(
+            output.status.success(),
+            "status {flag} --quiet should succeed\nstderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !stderr.contains("attempt") && !stderr.contains("Attempt"),
+            "--quiet must suppress trace output even with {flag}\nstderr: {stderr}"
+        );
+        assert!(
+            !stderr.contains(&test_source_key()),
+            "secret key must never appear in output\nstderr: {stderr}"
+        );
+    }
 }

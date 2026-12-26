@@ -67,4 +67,41 @@ describe('<EventFeed />', () => {
     expect(requests).toBe(2)
   })
 
+  it('renders every trls_* event with a known name and milestone-scoped cancel/expire labels', async () => {
+    const symbols = [
+      'trls_init',
+      'trls_fund',
+      'trls_actv',
+      'trls_cmpl',
+      'trls_dspt',
+      'trls_cncl',
+      'trls_expd',
+      'trls_dcln',
+      'trls_rrot',
+    ]
+
+    server.use(http.post(RPC_URL, async ({ request }) => {
+      const { method } = await request.json() as { method: string }
+      if (method === 'getLatestLedger') {
+        return HttpResponse.json({ result: { sequence: 1000 } })
+      }
+      return HttpResponse.json({
+        result: {
+          events: symbols.map((symbol, index) => ({
+            id: `event-${index}`,
+            ledger: 100 + index,
+            topic: [symbol],
+            value: { milestone_index: 3 },
+          })),
+        },
+      })
+    }))
+
+    renderEventFeed('a'.repeat(64))
+
+    await screen.findByText(/Milestone #3 cancelled/i)
+    expect(screen.getByText(/Milestone #3 expired/i)).toBeInTheDocument()
+    expect(screen.queryByText(/Event: unknown/i)).not.toBeInTheDocument()
+  })
+
 })
