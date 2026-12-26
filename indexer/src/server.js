@@ -8,8 +8,11 @@ const DEFAULT_MAX_BUFFER_BYTES = 1024 * 1024;
 const DEFAULT_MAX_LAG_LEDGERS = 100;
 const DEFAULT_POLL_INTERVAL_MS = 1000;
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 15000;
-const DEFAULT_MAX_LIMIT = 200;
-const DEFAULT_LIMIT = 50;
+const DEFAULT_MAX_LIMIT = 1000;
+const DEFAULT_LIMIT = 500;
+const AGREEMENT_ID_RE = /^[0-9a-f]{64}$/;
+// Matches the default POLL_INTERVAL_MS: new events can't show up faster than that.
+const CACHE_MAX_AGE_SECONDS = 5;
 
 /**
  * In-memory metrics registry rendered as Prometheus text format.
@@ -120,16 +123,20 @@ export function createIndexerServer({
       }
 
       if (req.method === 'GET' && pathname === '/events') {
-        const cursor = url.searchParams.get('cursor');
+        const agreementId = parseAgreementId(url.searchParams.get('agreementId'));
+        if (!agreementId) {
+          return sendJson(res, 400, { error: 'agreementId must be 64 hex characters' });
+        }
         const limit = parseLimit(url.searchParams.get('limit'));
-        const events = await store.listEvents({ cursor, limit });
-        const nextCursor = events.length === limit ? events[events.length - 1].id : null;
-        return sendJson(res, 200, { events, nextCursor });
+        const beforeLedger = parseBeforeLedger(url.searchParams.get('beforeLedger'));
+        const etag = buildEtag(store, agreementId, limit, beforeLedger ?? 0);
+        return sendCacheableJson(req, res, etag, () => ({
+          events: store.eventsForAgreement(agreementId, { limit, beforeLedger }),
+        }));
       }
 
       if (req.method === 'GET' && pathname === '/stats') {
-        const stats = await getStats(store);
-        return sendJson(res, 200, stats);
+        return sendCacheableJson(req, res, buildEtag(store), () => store.stats());
       }
 
       if (req.method === 'GET' && pathname === '/agreements') {
@@ -195,7 +202,18 @@ export const createServer = createIndexerServer;
 function applyCors(res, corsOrigin) {
   res.setHeader('access-control-allow-origin', corsOrigin);
   res.setHeader('access-control-allow-methods', 'GET, OPTIONS');
-  res.setHeader('access-control-allow-headers', 'content-type');
+  res.setHeader('access-control-allow-headers', 'content-type, if-none-match');
+  res.setHeader('access-control-expose-headers', 'etag');
+}
+
+function parseAgreementId(raw) {
+  const id = (raw ?? '').toLowerCase();
+  return AGREEMENT_ID_RE.test(id) ? id : null;
+}
+
+function parseBeforeLedger(raw) {
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n > 0 ? n : undefined;
 }
 
 function parseLimit(raw) {
@@ -204,20 +222,48 @@ function parseLimit(raw) {
   return Math.min(n, DEFAULT_MAX_LIMIT);
 }
 
-// Stellar account addresses are StrKey-encoded ed25519 public keys: 'G' + 55 base32 chars.
-const STELLAR_ADDRESS_RE = /^G[A-Z2-7]{55}$/;
-
-function isValidStellarAddress(address) {
-  return typeof address === 'string' && STELLAR_ADDRESS_RE.test(address);
-}
-
-function sendJson(res, status, payload) {
+function sendJson(res, status, payload, headers = {}) {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
     'content-type': 'application/json',
     'content-length': Buffer.byteLength(body),
+    ...headers,
   });
   res.end(body);
+}
+
+/**
+ * Weak ETag for a response built from the store. It changes whenever an event is
+ * stored. The ledger alone is not enough: a ledger's events can be split across
+ * two ingest pages, so the last row stored is part of the tag too.
+ */
+function buildEtag(store, ...queryKey) {
+  const { ledger, row } = store.revision();
+  return `W/"${[ledger, row, ...queryKey].join('-')}"`;
+}
+
+/** True when `If-None-Match` lists `etag`, using the weak comparison GET requires. */
+function matchesEtag(header, etag) {
+  if (!header) return false;
+  const opaque = (tag) => tag.trim().replace(/^W\//, '');
+  return header.split(',').some((tag) => tag.trim() === '*' || opaque(tag) === opaque(etag));
+}
+
+/**
+ * Sends a cacheable 200, or an empty 304 when the client already has this
+ * version. `getPayload` only runs for a 200, so a 304 skips the main query.
+ */
+function sendCacheableJson(req, res, etag, getPayload) {
+  const headers = {
+    'cache-control': `public, max-age=${CACHE_MAX_AGE_SECONDS}`,
+    etag,
+  };
+  if (matchesEtag(req.headers['if-none-match'], etag)) {
+    res.writeHead(304, headers);
+    res.end();
+    return;
+  }
+  sendJson(res, 200, getPayload(), headers);
 }
 
 async function handleHealth(res, store, maxLagLedgers) {

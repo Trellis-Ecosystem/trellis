@@ -78,8 +78,8 @@ export class EventStore {
         (id, ledger, ledger_closed_at, tx_hash, contract_id, event_type, agreement_id, topic_json, value_xdr, milestone_id, amount)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
-    this.insertPartyStmt = this.db.prepare(
-      'INSERT OR IGNORE INTO agreement_parties (address, agreement_id) VALUES (?, ?)',
+    this.revisionStmt = this.db.prepare(
+      'SELECT ledger, rowid AS row FROM events ORDER BY rowid DESC LIMIT 1',
     )
     this.getMetaStmt = this.db.prepare('SELECT value FROM meta WHERE key = ?')
     this.setMetaStmt = this.db.prepare(
@@ -223,6 +223,16 @@ export class EventStore {
       latestIndexedLedger: latest ?? null,
       totalLockedAmount: total ?? 0,
     }
+  }
+
+  /**
+   * Identifies the current contents: the last event stored and its ledger.
+   * Events are only ever added, so this changes exactly when the data does. It
+   * reads one row by rowid, so it stays cheap however large the table gets.
+   */
+  revision() {
+    const last = this.revisionStmt.get()
+    return { ledger: last?.ledger ?? 0, row: last?.row ?? 0 }
   }
 
   getMeta(key) {

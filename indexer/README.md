@@ -52,6 +52,11 @@ reached, the frontend polls RPC directly as it did before.
 | `GET /stream/events?agreementId=<64 hex>` | SSE: one `snapshot` event (full history), then an `events` event for each new batch |
 | `GET /stream/stats` | SSE: a `stats` event on connect and whenever newly indexed events arrive |
 
+`GET /events` and `GET /stats` send `Cache-Control: public, max-age=5` and a weak
+`ETag` that changes whenever a new event is stored. A request that repeats the
+tag in `If-None-Match` gets an empty `304` until then. `limit` defaults to 500
+and is capped at 1000.
+
 The `/stream/*` endpoints return `429` when the requesting IP already has
 `MAX_SSE_CLIENTS_PER_IP` open streams, and `503` when the global
 `MAX_SSE_CLIENTS` cap is reached.
