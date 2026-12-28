@@ -336,10 +336,10 @@ function CreateAgreementPage() {
 
         <button
           type="submit"
-          disabled={isSubmitting || status === 'pending'}
+          disabled={isSubmitting || isInFlight}
           className="w-full px-6 py-3 bg-cyan-500 hover:bg-cyan-400 disabled:bg-gray-600 disabled:cursor-not-allowed text-navy-900 font-semibold rounded-lg transition-colors"
         >
-          {isSubmitting || status === 'pending' ? 'Creating Agreement...' : 'Create Agreement'}
+          {isSubmitting || isInFlight ? 'Creating Agreement...' : 'Create Agreement'}
         </button>
       </form>
     </main>
