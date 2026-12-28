@@ -418,6 +418,72 @@ impl TrellisContract {
         Ok(())
     }
 
+    /// Ask the payee to revise their submission.
+    ///
+    /// The payer authorises this call. It moves the milestone from
+    /// `WorkSubmitted` back to `Funded`, clears the stored `proof_uri` so the
+    /// payee starts fresh, and emits a `changes_requested` event carrying the
+    /// payer's optional feedback URI.
+    ///
+    /// This is a lighter-weight alternative to [`Self::raise_dispute`] when
+    /// the submitted work is close but not quite right: no resolver is
+    /// involved, no funds move, and the payee can call [`Self::submit_work`]
+    /// again once the revisions are ready.
+    ///
+    /// `reason_uri` optionally points at the payer's feedback or change
+    /// request (e.g. a GitHub comment link, a Notion doc). An empty string is
+    /// normalised to `None`. The value is emitted in the event only; it is not
+    /// stored on the milestone. The same length cap as `submit_work`
+    /// ([`MAX_PROOF_URI_LEN`] bytes) applies.
+    ///
+    /// # Errors
+    /// - [`TrellisError::AgreementNotFound`] – unknown agreement ID.
+    /// - [`TrellisError::InvalidMilestone`] – `milestone_id` out of range.
+    /// - [`TrellisError::InvalidStateTransition`] – milestone is not
+    ///   `WorkSubmitted`. The payer can only request changes on a milestone
+    ///   the payee has already delivered.
+    /// - [`TrellisError::ReasonUriTooLong`] – `reason_uri` exceeds
+    ///   [`MAX_PROOF_URI_LEN`] bytes.
+    pub fn request_changes(
+        env: Env,
+        agreement_id: BytesN<32>,
+        milestone_id: u32,
+        reason_uri: Option<String>,
+    ) -> Result<(), TrellisError> {
+        // Reject oversized reason URIs before touching any state.
+        if let Some(uri) = &reason_uri {
+            if uri.len() > MAX_PROOF_URI_LEN {
+                return Err(TrellisError::ReasonUriTooLong);
+            }
+        }
+
+        // #401: header + single milestone only — O(1) reads and one write.
+        let header = storage::read_header(&env, &agreement_id)?;
+        header.payer.require_auth();
+
+        let mut milestone = storage::read_milestone(&env, &agreement_id, milestone_id)?;
+
+        if milestone.status != EscrowStatus::WorkSubmitted {
+            return Err(TrellisError::InvalidStateTransition);
+        }
+
+        // Roll back to Funded and clear the proof so the payee re-submits
+        // from scratch. State is written before any external calls.
+        milestone.status = EscrowStatus::Funded;
+        milestone.proof_uri = None;
+        milestone.submitted_at = None;
+        storage::write_milestone(&env, &agreement_id, milestone_id, &milestone);
+
+        events::changes_requested(
+            &env,
+            agreement_id,
+            milestone_id,
+            reason_uri.filter(|s| !s.is_empty()),
+        );
+
+        Ok(())
+    }
+
     /// Release part of a milestone's escrowed amount to the payee as a
     /// progress (or retainer) payment, without approving the milestone.
     ///

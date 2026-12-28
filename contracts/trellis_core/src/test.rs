@@ -4550,3 +4550,273 @@ fn test_resolve_dispute_split_after_partial_release_uses_remainder() {
         "a split resolution must leave nothing stranded in escrow"
     );
 }
+
+// ---------------------------------------------------------------------------
+// #902: request_changes
+// ---------------------------------------------------------------------------
+
+/// Happy path: payer calls `request_changes` on a `WorkSubmitted` milestone.
+/// The milestone must roll back to `Funded`, its `proof_uri` and `submitted_at`
+/// must be cleared, the `trls_chng` event must be emitted, and the payee must
+/// be able to call `submit_work` again with a corrected proof.
+#[test]
+fn test_request_changes_happy_path() {
+    let (env, payer, payee, dispute_resolver, token_address, client) = setup();
+    let token_client = token::TokenClient::new(&env, &token_address);
+    let id = agreement_id(&env, 200);
+    let amount: i128 = 1_000;
+
+    client.init(
+        &id,
+        &payer,
+        &payee,
+        &token_address,
+        &one_milestone(&env, amount),
+        &dispute_resolver,
+    );
+    client.lock_funds(&id, &0u32);
+
+    let proof = Some(String::from_str(&env, "ipfs://original"));
+    client.submit_work(&id, &0u32, &proof);
+
+    // Confirm it is in WorkSubmitted with a proof before requesting changes.
+    let before = client.get_agreement(&id);
+    let m0 = before.milestones.get(0).expect("milestone 0 must exist");
+    assert_eq!(m0.status, EscrowStatus::WorkSubmitted);
+    assert!(m0.proof_uri.is_some(), "proof_uri must be set after submit_work");
+
+    let reason = Some(String::from_str(&env, "ipfs://feedback"));
+    client.request_changes(&id, &0u32, &reason);
+
+    // Milestone must be back to Funded with no proof or submitted_at.
+    assert_trellis_topics(
+        &env,
+        &client.address,
+        &[symbol_short!("trls_chng")],
+        "request_changes must emit exactly one changes_requested event",
+    );
+    let event_data: (u32, Option<String>) =
+        trellis_event_data(&env, &client.address, symbol_short!("trls_chng"));
+    assert_eq!(event_data.0, 0u32, "event must name the correct milestone");
+    assert_eq!(
+        event_data.1,
+        Some(String::from_str(&env, "ipfs://feedback")),
+        "event must carry the reason_uri"
+    );
+
+    let after = client.get_agreement(&id);
+    let m0 = after.milestones.get(0).expect("milestone 0 must exist");
+    assert_eq!(
+        m0.status,
+        EscrowStatus::Funded,
+        "milestone must roll back to Funded"
+    );
+    assert_eq!(m0.proof_uri, None, "proof_uri must be cleared");
+    assert_eq!(m0.submitted_at, None, "submitted_at must be cleared");
+
+    // No tokens should have moved.
+    assert_eq!(
+        token_client.balance(&payer),
+        10_000 - amount,
+        "payer balance must not change"
+    );
+    assert_eq!(
+        token_client.balance(&client.address),
+        amount,
+        "escrowed amount must remain in the contract"
+    );
+
+    // The payee must be able to re-submit with a corrected proof.
+    let new_proof = Some(String::from_str(&env, "ipfs://revised"));
+    client.submit_work(&id, &0u32, &new_proof);
+
+    let after_resubmit = client.get_agreement(&id);
+    let m0 = after_resubmit.milestones.get(0).expect("milestone 0 must exist");
+    assert_eq!(
+        m0.status,
+        EscrowStatus::WorkSubmitted,
+        "re-submission must move milestone back to WorkSubmitted"
+    );
+    assert_eq!(
+        m0.proof_uri,
+        Some(String::from_str(&env, "ipfs://revised")),
+        "re-submitted proof must be stored"
+    );
+}
+
+/// `request_changes` with a `None` reason_uri must emit the event with
+/// `reason_uri = None`.
+#[test]
+fn test_request_changes_no_reason_uri() {
+    let (env, payer, _payee, dispute_resolver, token_address, client) = setup();
+    let id = agreement_id(&env, 201);
+
+    client.init(
+        &id,
+        &payer,
+        &_payee,
+        &token_address,
+        &one_milestone(&env, 500),
+        &dispute_resolver,
+    );
+    client.lock_funds(&id, &0u32);
+    client.submit_work(&id, &0u32, &None);
+
+    client.request_changes(&id, &0u32, &None);
+
+    let (milestone_id, reason): (u32, Option<String>) =
+        trellis_event_data(&env, &client.address, symbol_short!("trls_chng"));
+    assert_eq!(milestone_id, 0u32);
+    assert_eq!(reason, None, "None reason_uri must be emitted as None");
+}
+
+/// An empty-string `reason_uri` must be normalised to `None` in the event.
+#[test]
+fn test_request_changes_empty_reason_uri_normalised_to_none() {
+    let (env, payer, payee, dispute_resolver, token_address, client) = setup();
+    let id = agreement_id(&env, 202);
+
+    client.init(
+        &id,
+        &payer,
+        &payee,
+        &token_address,
+        &one_milestone(&env, 300),
+        &dispute_resolver,
+    );
+    client.lock_funds(&id, &0u32);
+    client.submit_work(&id, &0u32, &None);
+
+    let empty = Some(String::from_str(&env, ""));
+    client.request_changes(&id, &0u32, &empty);
+
+    let (_mid, reason): (u32, Option<String>) =
+        trellis_event_data(&env, &client.address, symbol_short!("trls_chng"));
+    assert_eq!(reason, None, "empty string reason_uri must normalise to None");
+}
+
+/// `reason_uri` over `MAX_PROOF_URI_LEN` must be rejected with
+/// `ReasonUriTooLong` before any state is written.
+#[test]
+fn test_request_changes_reason_uri_too_long_rejected() {
+    let (env, payer, payee, dispute_resolver, token_address, client) = setup();
+    let id = agreement_id(&env, 203);
+
+    client.init(
+        &id,
+        &payer,
+        &payee,
+        &token_address,
+        &one_milestone(&env, 400),
+        &dispute_resolver,
+    );
+    client.lock_funds(&id, &0u32);
+    client.submit_work(&id, &0u32, &None);
+
+    let oversized = String::from_str(&env, &"x".repeat(MAX_PROOF_URI_LEN as usize + 1));
+    let result = client.try_request_changes(&id, &0u32, &Some(oversized));
+    assert_eq!(
+        result,
+        Err(Ok(TrellisError::ReasonUriTooLong)),
+        "a reason_uri over MAX_PROOF_URI_LEN must be rejected"
+    );
+
+    // Rejection must not advance or revert the milestone.
+    let agreement = client.get_agreement(&id);
+    let m0 = agreement.milestones.get(0).expect("milestone 0 must exist");
+    assert_eq!(
+        m0.status,
+        EscrowStatus::WorkSubmitted,
+        "milestone must remain WorkSubmitted after a rejected request_changes"
+    );
+
+    // Exactly at the cap must be accepted.
+    let at_limit = String::from_str(&env, &"x".repeat(MAX_PROOF_URI_LEN as usize));
+    client.request_changes(&id, &0u32, &Some(at_limit));
+    let after = client.get_agreement(&id);
+    let m0 = after.milestones.get(0).expect("milestone 0 must exist");
+    assert_eq!(
+        m0.status,
+        EscrowStatus::Funded,
+        "reason_uri exactly at the cap must be accepted"
+    );
+}
+
+/// `request_changes` on a `Funded` milestone (not yet submitted) must fail
+/// with `InvalidStateTransition`.
+#[test]
+fn test_request_changes_on_funded_milestone_fails() {
+    let (env, payer, payee, dispute_resolver, token_address, client) = setup();
+    let id = agreement_id(&env, 204);
+
+    client.init(
+        &id,
+        &payer,
+        &payee,
+        &token_address,
+        &one_milestone(&env, 500),
+        &dispute_resolver,
+    );
+    client.lock_funds(&id, &0u32);
+
+    // Milestone is Funded, not WorkSubmitted.
+    assert_eq!(
+        client.try_request_changes(&id, &0u32, &None),
+        Err(Ok(TrellisError::InvalidStateTransition)),
+        "request_changes on a Funded milestone must fail"
+    );
+}
+
+/// `request_changes` on a `Disputed` milestone must fail with
+/// `InvalidStateTransition`.
+#[test]
+fn test_request_changes_on_disputed_milestone_fails() {
+    let (env, payer, payee, dispute_resolver, token_address, client) = setup();
+    let id = agreement_id(&env, 205);
+
+    client.init(
+        &id,
+        &payer,
+        &payee,
+        &token_address,
+        &one_milestone(&env, 500),
+        &dispute_resolver,
+    );
+    client.lock_funds(&id, &0u32);
+    client.submit_work(&id, &0u32, &None);
+    client.raise_dispute(&payee, &id, &0u32, &None);
+
+    assert_eq!(
+        client.try_request_changes(&id, &0u32, &None),
+        Err(Ok(TrellisError::InvalidStateTransition)),
+        "request_changes on a Disputed milestone must fail"
+    );
+}
+
+/// Only the payer may call `request_changes`. Calling with auth mocking off
+/// must trap (not return an error), confirming the gate is `require_auth`.
+#[test]
+fn test_request_changes_wrong_role_fails() {
+    let (env, payer, payee, dispute_resolver, token_address, client) = setup();
+    let id = agreement_id(&env, 206);
+
+    client.init(
+        &id,
+        &payer,
+        &payee,
+        &token_address,
+        &one_milestone(&env, 500),
+        &dispute_resolver,
+    );
+    client.lock_funds(&id, &0u32);
+    client.submit_work(&id, &0u32, &None);
+
+    deny_all_auth(&env);
+    // With auth mocking off the payer's `require_auth` traps — this means the
+    // payee or any third party cannot call it either, since all auth is denied.
+    let result = client.try_request_changes(&id, &0u32, &None);
+    assert!(
+        result.is_err(),
+        "request_changes without payer auth must fail"
+    );
+}
