@@ -33,6 +33,7 @@ use soroban_sdk::{symbol_short, Address, BytesN, Env, String};
 //  13. "trls_expd"  ( 9 chars) → symbol_short! — milestone_expired  (abbreviated)
 //  14. "trls_rrot"  ( 9 chars) → symbol_short! — resolver_rotated   (abbreviated)
 //  15. "trls_dclr"  ( 9 chars) → symbol_short! — deadline_cleared   (abbreviated)
+//  16. "trls_chng"  ( 9 chars) → symbol_short! — changes_requested  (abbreviated)
 //
 // All abbreviations follow the pattern: drop the vowels from the root word
 // while keeping enough consonants to be unambiguous.  They are intentional
@@ -54,6 +55,7 @@ use soroban_sdk::{symbol_short, Address, BytesN, Env, String};
 //  13. "trls_expd" → (milestone_id: u32, refunded_amount: i128, caller: Address)
 //  14. "trls_rrot" → (old_resolver: Address, new_resolver: Address)
 //  15. "trls_upgr" → (admin: Address, new_wasm_hash: BytesN<32>)
+//  16. "trls_chng" → (milestone_id: u32, reason_uri: Option<String>)
 //
 // `amount` semantics: on "trls_rlsd", "trls_dspt" and "trls_rslv" it is the
 // amount still held in escrow for the milestone at the time of the call —
@@ -414,5 +416,29 @@ pub fn resolver_rotated(
     env.events().publish(
         (symbol_short!("trls_rrot"), agreement_id.clone()),
         (old_resolver, new_resolver),
+    );
+}
+
+/// Emitted when the payer requests changes on a `WorkSubmitted` milestone.
+///
+/// The milestone moves back to `Funded` and its proof is cleared. The payee
+/// can call `submit_work` again once the revisions are ready.
+///
+/// Topics: `("trls_chng", agreement_id)`
+/// Data:   `(milestone_id, reason_uri)`
+///
+/// `reason_uri` is the payer's optional pointer at their change request or
+/// feedback (`None` when omitted or empty). It is emitted in the event only —
+/// it is not stored on the milestone, mirroring the treatment of `reason_uri`
+/// in `raise_dispute`.
+pub fn changes_requested(
+    env: &Env,
+    agreement_id: BytesN<32>,
+    milestone_id: u32,
+    reason_uri: Option<String>,
+) {
+    env.events().publish(
+        (symbol_short!("trls_chng"), agreement_id.clone()),
+        (milestone_id, reason_uri),
     );
 }

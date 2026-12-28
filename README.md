@@ -473,7 +473,7 @@ Trellis is a monorepo with three layers:
 
 ### Contract Entrypoints
 
-The contract exposes 22 public entrypoints. CI (`scripts/check-readme-entrypoints.sh`) fails if a `pub fn` in `contracts/trellis_core/src/lib.rs` is missing from this table.
+The contract exposes 23 public entrypoints. CI (`scripts/check-readme-entrypoints.sh`) fails if a `pub fn` in `contracts/trellis_core/src/lib.rs` is missing from this table.
 
 | Function | Caller | Effect |
 |---|---|---|
@@ -481,6 +481,7 @@ The contract exposes 22 public entrypoints. CI (`scripts/check-readme-entrypoint
 | `lock_funds` | Payer | Deposits funds for a milestone into the contract |
 | `submit_work` | Payee | Submits proof of completed work for a funded milestone |
 | `approve_and_release` | Payer | Approves submitted work, releases the remaining escrowed funds to payee |
+| `request_changes` | Payer | Returns a `WorkSubmitted` milestone to `Funded`, clears the proof, and emits a `changes_requested` event so the payee can re-submit revised work |
 | `release_partial` | Payer | Releases part of a `Funded`/`WorkSubmitted` milestone's escrowed funds as a progress payment; the milestone completes once fully released |
 | `raise_dispute` | Payer or Payee | Flags a milestone for resolver review |
 | `resolve_dispute` | Dispute Resolver | Rules on a dispute — refunds payer or pays payee |
@@ -509,6 +510,7 @@ Every state transition emits an on-chain event. The <code>agreement_created</cod
 | `agreement_created` | `payer`, `payee`, `token`, `total_amount` |
 | `milestone_cancelled` | `agreement_id`, `milestone_id`, `caller` — emitted by both `cancel_unfunded_milestone` (payer) and `decline_unfunded_milestone` (payee) |
 | `resolver_rotated` | `agreement_id`, `old_resolver`, `new_resolver` |
+| `changes_requested` | `agreement_id`, `milestone_id`, `reason_uri` — emitted by `request_changes`; milestone moves back to `Funded` with no token movement |
 
 <code>total_amount</code> is the sum of all milestone amounts at creation time, and <code>token</code> is the Stellar Asset Contract address the agreement escrows.
 </details>
